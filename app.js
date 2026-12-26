@@ -43,29 +43,52 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const lightness = hex => parseInt(hex.slice(1, 3), 16) * 0.3 + parseInt(hex.slice(3, 5), 16) * 0.59 + parseInt(hex.slice(5, 7), 16) * 0.11;
 
 // ---------- storage (IndexedDB, failures are non-fatal) ----------
+// Every call settles: a failed one is tried once more on a new connection, and one that never answers is given up.
 const db = (() => {
-  let p;
-  const open = () => p || (p = new Promise((res, rej) => {
-    const r = indexedDB.open('colorfun', 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore('paint'); r.result.createObjectStore('thumbs'); };
-    r.onsuccess = () => res(r.result);
-    r.onerror = () => rej(r.error);
-  }));
-  const tx = async (store, mode, fn) => {
-    try {
-      const d = await open();
-      return await new Promise((res, rej) => {
-        const t = d.transaction(store, mode);
-        const req = fn(t.objectStore(store));
-        t.oncomplete = () => res(req && req.result);
-        t.onerror = () => rej(t.error);
-      });
-    } catch (e) { console.warn('storage', e); return undefined; }
+  let p = null, stuck = false;
+  const open = () => {
+    if (p) return p;
+    const mine = p = new Promise((res, rej) => {
+      const r = indexedDB.open('colorfun', 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('paint'); r.result.createObjectStore('thumbs'); };
+      r.onsuccess = () => { const d = r.result; d.onclose = () => forget(mine); d.onversionchange = () => { d.close(); forget(mine); }; res(d); };
+      r.onerror = () => rej(r.error);
+    });
+    return mine;
   };
+  const forget = q => { if (p === q) p = null; };
+  const once = async (store, mode, fn) => {
+    let timer; const mine = open();
+    const late = new Promise((_, rej) => { timer = setTimeout(() => { stuck = true; rej(new Error('no answer')); }, stuck ? 1000 : 5000); });
+    const work = mine.then(d => new Promise((res, rej) => {
+      const t = d.transaction(store, mode), req = fn(t.objectStore(store));
+      t.oncomplete = () => res(req.result);
+      t.onerror = t.onabort = () => rej(t.error || new Error('aborted'));     // a full device only aborts
+    }));
+    try { const v = await Promise.race([work, late]); stuck = false; return v; }
+    catch (e) { forget(mine); mine.then(d => d.close(), () => {}); throw e; }
+    finally { clearTimeout(timer); }
+  };
+  // { ok, value }: ok is false when it failed, so nobody takes a failed read for "nothing saved"
+  const tx = async (store, mode, fn, wanted = () => true) => {
+    for (let i = 0; i < 2 && wanted(); i++) try { return { ok: true, value: await once(store, mode, fn) }; } catch (e) { console.warn('storage', e); }
+    return { ok: false };
+  };
+  // What could not be saved stays here while the app is open, and is tried again after the next save that works.
+  const waiting = new Map(), newest = new Map(); let count = 0;
+  const put = async (store, k, v) => {
+    const key = `${store}/${k}`, me = ++count, latest = () => newest.get(key) === me;
+    newest.set(key, me);
+    const { ok } = await tx(store, 'readwrite', s => s.put(v, k), latest);
+    if (latest()) { if (ok) waiting.delete(key); else waiting.set(key, [store, k, v]); }
+    if (ok) for (const [q, w] of [...waiting]) { if (waiting.get(q) === w) { waiting.delete(q); put(...w); } }
+    return ok;
+  };
+  const read = async (store, k) => { const w = waiting.get(`${store}/${k}`); return w ? { ok: true, value: w[2] } : tx(store, 'readonly', s => s.get(k)); };
   return {
-    get: (store, k) => tx(store, 'readonly', s => s.get(k)),
-    put: (store, k, v) => tx(store, 'readwrite', s => s.put(v, k)),
-    del: (store, k) => tx(store, 'readwrite', s => s.delete(k)),
+    read, put,
+    get: async (store, k) => (await read(store, k)).value,        // where a failure and nothing saved may look the same
+    del: (store, k) => { const key = `${store}/${k}`; newest.set(key, ++count); waiting.delete(key); return tx(store, 'readwrite', s => s.delete(k)); },
   };
 })();
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
@@ -170,7 +193,8 @@ function openPack(pack, back = false) {
     t.append(th);
     t.onclick = () => openPicture(pic);
     grid.append(t);
-    db.get('thumbs', saveKey(pic.id)).then(url => { if (url) th.innerHTML = `<img src="${url}" alt="">`; });
+    const key = saveKey(pic.id);
+    Promise.resolve(saving.get(key)).then(() => db.get('thumbs', key)).then(url => { if (url) th.innerHTML = `<img src="${url}" alt="">`; });
   }
   show('pack');
   $('#pack').scrollTop = top;
@@ -189,7 +213,7 @@ const backup = canvas(), bctx = backup.getContext('2d');
 
 const state = {
   pic: null, tool: 'fill', color: COLORS[0], size: 1, stayInLines: true,
-  labels: null, regions: [], maskCache: new Map(), undo: [], undoBytes: 0, saveTimer: 0, stickers: [], ready: false,
+  labels: null, regions: [], maskCache: new Map(), undo: [], undoBytes: 0, saveTimer: 0, unread: {}, had: false, stickers: [], ready: false,
 };
 
 // Rasterize the picture's line art, build the transparent outline overlay and region label map.
@@ -214,7 +238,6 @@ async function loadLineArt(pic, still) {
     o[j + 3] = 255 - lum;
     if (lum < WALL) labels[i] = -1;
   }
-  lctx.clearRect(0, 0, SIZE, SIZE);
   lctx.putImageData(ov, 0, 0);
 
   // connected components of non-outline pixels (scanline flood fill)
@@ -236,7 +259,9 @@ async function loadLineArt(pic, still) {
     }
     regions.push({ x0, y0, x1, y1, count });
   }
-  state.labels = labels; state.regions = regions; state.maskCache.clear();
+  state.labels = labels; state.regions = regions;
+  for (const m of state.maskCache.values()) m.canvas.width = 0;
+  state.maskCache.clear();
 }
 
 // Region under a point; if the point is on an outline, use the nearest region.
@@ -275,7 +300,7 @@ function regionMask(id) {
   rc.putImageData(other, 0, 0); mc.globalCompositeOperation = 'destination-out'; mc.drawImage(raw, 0, 0);
   raw.width = 0;
   const mask = { canvas: m, x: x0, y: y0, w, h };
-  if (state.maskCache.size > 8) state.maskCache.delete(state.maskCache.keys().next().value);
+  if (state.maskCache.size > 8) for (const [k, old] of state.maskCache) if (!stroke.active || old !== stroke.clip) { state.maskCache.delete(k); old.canvas.width = 0; break; }
   state.maskCache.set(id, mask);
   return mask;
 }
@@ -348,7 +373,7 @@ function fillAt(x, y, regionId) {
     pctx.drawImage(layer, m.x, m.y);
     pctx.restore();
   };
-  finishFill = () => { if (done) return; done = true; finishFill = null; draw(maxR + 2); scheduleSave(); };
+  finishFill = () => { if (done) return; done = true; finishFill = null; draw(maxR + 2); layer.width = 0; scheduleSave(); };
   pop(440 + Math.random() * 200);
   const step = now => {
     if (done) return;
@@ -462,6 +487,13 @@ function strokeSeg(a, b) {
   pctx.globalCompositeOperation = 'source-over';
 }
 
+// Finish what is still going on in the picture: before it is saved, left or covered.
+function settle() {
+  if (finishFill) finishFill();
+  if (!stroke.active) return;
+  endStroke();
+  if (game.kind === 'number') { numberCheck(true); game.painting = null; if (finishFill) finishFill(); }
+}
 function endStroke() {
   if (!stroke.active) return;
   stroke.active = false;
@@ -535,9 +567,7 @@ function buildToolbar() {
   $('#undoBtn').onclick = undo;
   $('#linesBtn').onclick = () => { state.stayInLines = !state.stayInLines; refreshToolbar(); };
   $('#backBtn').onclick = () => {
-    if (finishFill) finishFill();
-    if (stroke.active) endStroke();
-    stopGame(); flushSave(); opening++; state.ready = false;
+    settle(); stopGame(); flushSave(); opening++; state.ready = false;
     if (currentPack) openPack(currentPack, true); else { renderHome(); show('home'); }
   };
   $('#danceBtn').onclick = startDance;
@@ -549,6 +579,7 @@ function buildToolbar() {
     if (!state.ready) return;
     if (finishFill) finishFill();
     if (game.kind === 'monster') { removeMonster(); return; }
+    if (state.unread.broken) state.unread.paint = false;      // starting over is the way out of a broken picture
     const before = stickerText();
     state.stickers = []; renderStickers(); saveStickers();
     if (GAMES.includes(mode)) { pctx.clearRect(0, 0, SIZE, SIZE); scheduleSave(); flushSave(); db.del('paint', `${saveKey(state.pic.id)}:done`); stopGame(); startGame(); pop(250); return; }
@@ -656,22 +687,43 @@ function flushSave() {
   if (!state.saveTimer || !state.pic) return;
   clearTimeout(state.saveTimer); state.saveTimer = 0;
   const id = saveKey(state.pic.id);
+  const unread = state.unread, small = composite(320), thumb = small.toDataURL('image/jpeg', 0.8); small.width = 0;
+  if (!unread.paint) db.put('thumbs', id, thumb);
   // the picture is stored a moment later; whoever opens it before that waits for it (see openPicture)
-  const job = new Promise(r => paint.toBlob(r, 'image/png')).then(b => b && db.put('paint', id, b)).then(() => { if (saving.get(id) === job) saving.delete(id); });
+  const job = new Promise(r => paint.toBlob(r, 'image/png')).then(async b => {
+    if (!b) return;
+    if (unread.paint) {                // there may be a saved picture that could not be read: never save over it
+      const old = await db.read('paint', id);
+      if (!old.ok || old.value) return;
+      unread.paint = false; db.put('thumbs', id, thumb);
+    }
+    await db.put('paint', id, b);
+  }).catch(e => console.warn('save', e)).then(() => { if (saving.get(id) === job) saving.delete(id); });
   saving.set(id, job);
-  db.put('thumbs', id, composite(320).toDataURL('image/jpeg', 0.8));
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) { if (stopDance) stopDance(); flushSave(); } });
-window.addEventListener('pagehide', flushSave);
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (stopDance) stopDance(); settle(); flushSave(); } });
+window.addEventListener('pagehide', () => { settle(); flushSave(); });
 
 // ---------- open a picture ----------
+// A saved picture: { bmp }, {} when there is none, { failed } when there is or may be one that cannot be shown now.
+async function savedPicture(key) {
+  await saving.get(key);
+  let broken = false;                // it was read, but it is not a picture
+  for (let i = 0; i < 2; i++) {
+    const r = await db.read('paint', key);
+    if (!r.ok) { broken = false; break; }
+    if (!r.value) return {};
+    try { return { bmp: await createImageBitmap(r.value) }; } catch (e) { console.warn('saved picture', key, e); broken = true; await new Promise(ok => setTimeout(ok, 150)); }
+  }
+  return { failed: true, broken };
+}
 let opening = 0;     // goes up with every picture, so work for a picture that was left behind stops
 async function openPicture(pic) {
   const me = ++opening, still = () => me === opening;
-  if (finishFill) finishFill();
-  flushSave();                       // whatever was still waiting belongs to the last picture
+  settle(); flushSave();             // whatever was still waiting belongs to the last picture
   state.pic = pic; state.undo = []; state.undoBytes = 0; state.ready = false; updateUndoBtn();
   pctx.clearRect(0, 0, SIZE, SIZE); lctx.clearRect(0, 0, SIZE, SIZE);
+  const unread = state.unread = {};  // what is saved for this picture but could not be read
   state.stickers = []; renderStickers();
   show('draw');
   stopGame();
@@ -679,13 +731,11 @@ async function openPicture(pic) {
   try { await loadLineArt(pic, still); } catch (e) { console.warn('picture', pic.id, e); if (still()) $('#backBtn').click(); return; }
   if (!still()) return;
   const key = saveKey(pic.id);
-  await saving.get(key);
-  const saved = await db.get('paint', key), st = await db.get('paint', `${key}:stickers`);
-  let bmp = null;
-  if (saved) try { bmp = await createImageBitmap(saved); } catch (e) { console.warn('saved picture', e); }
-  if (!still()) return;
+  const [{ bmp, failed, broken }, st] = await Promise.all([savedPicture(key), db.read('paint', `${key}:stickers`)]);
+  if (!still()) { if (bmp) bmp.close(); return; }
+  unread.paint = !!failed; unread.broken = !!broken; unread.stickers = !st.ok; state.had = !!(bmp || failed);
   if (bmp) { pctx.drawImage(bmp, 0, 0, SIZE, SIZE); bmp.close(); }
-  try { state.stickers = st ? JSON.parse(st) : []; } catch (e) { state.stickers = []; }
+  try { state.stickers = st.value ? JSON.parse(st.value) : []; } catch (e) { state.stickers = []; }
   renderStickers();
   if (mode === 'mirror') drawMirrorGuide();
   if (GAMES.includes(mode)) await startGame();
@@ -710,7 +760,7 @@ const cssK = () => SIZE / (board.clientWidth || SIZE);   // canvas pixels per CS
 const BLANK = '#ffffff';
 
 function startGame() {
-  cancelAnimationFrame(game.raf);
+  cancelAnimationFrame(game.raf); fx.style.opacity = 1;
   fctx.clearRect(0, 0, SIZE, SIZE);
   if (mode === 'number') return startNumbers();
   if (mode === 'dots') return startDots();
@@ -796,7 +846,7 @@ function buildLevels(kind) {
     b.onclick = () => {
       if (!state.ready) return;
       pop(700);
-      if (kind === 'puzzle') { pieceCount = [4, 6, 9][i]; store('colorfun-pieces', pieceCount); shufflePuzzle(); }
+      if (kind === 'puzzle') { pieceCount = [4, 6, 9][i]; store('colorfun-pieces', pieceCount); game.run++; shufflePuzzle(); }
       else { level[kind] = i; store(`colorfun-level-${kind}`, i); if (finishFill) finishFill(); game.run++; startGame(); }
       buildLevels(kind);
     };
@@ -807,12 +857,18 @@ const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
 
 // The first words children learn to read by sight. No color or number words: those would give it away.
 const WORDS = ['the', 'and', 'see', 'you', 'can', 'we', 'like', 'look', 'my', 'go', 'is', 'said', 'big', 'play', 'here', 'come', 'to', 'up', 'me', 'run', 'jump', 'not', 'help', 'was', 'she', 'he', 'they', 'have', 'with', 'this'];
+// A normal American voice. The list of an iPad or Mac can start with joke voices (bells, a robot, a whisper).
+const JOKE_VOICES = /albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|deranged|hysterical|fred|junior|kathy|ralph|eddy|flo\b|grandma|grandpa|reed|rocko|sandy|shelley/i;
+function pickVoice(voices) {
+  const score = v => (JOKE_VOICES.test(v.name) ? 0 : 8) + (/^en[-_]US/i.test(v.lang) ? 4 : 0) + (v.default ? 2 : 0) + (/samantha/i.test(v.name) ? 1 : 0);
+  return voices.reduce((a, v) => score(v) > score(a) ? v : a);
+}
 function say(word) {
   try {
     // only voices that live on the device: nothing is sent anywhere
     const voices = speechSynthesis.getVoices().filter(v => v.localService && v.lang.startsWith('en'));
     if (!voices.length) return;
-    const u = new SpeechSynthesisUtterance(word); u.voice = voices.find(v => v.default) || voices[0]; u.lang = u.voice.lang; u.rate = 0.8;
+    const u = new SpeechSynthesisUtterance(word); u.voice = pickVoice(voices); u.lang = u.voice.lang; u.rate = 0.8;
     speechSynthesis.cancel(); speechSynthesis.speak(u);
   } catch (e) {}
 }
@@ -869,7 +925,7 @@ function paintRegion(id, color) {
   const layer = canvas(m.w, m.h), c = layer.getContext('2d');
   c.drawImage(m.canvas, 0, 0); c.globalCompositeOperation = 'source-in';
   c.fillStyle = color; c.fillRect(0, 0, m.w, m.h);
-  pctx.drawImage(layer, m.x, m.y);
+  pctx.drawImage(layer, m.x, m.y); layer.width = 0;
 }
 
 function drawNumbers() {
@@ -884,7 +940,7 @@ function drawNumbers() {
     const layer = canvas(m.w, m.h), c = layer.getContext('2d');
     c.drawImage(m.canvas, 0, 0); c.globalCompositeOperation = 'source-in';
     c.fillStyle = it.color; c.globalAlpha = 0.28; c.fillRect(0, 0, m.w, m.h);
-    fctx.drawImage(layer, m.x, m.y);
+    fctx.drawImage(layer, m.x, m.y); layer.width = 0;
   }
   fctx.textAlign = 'center'; fctx.textBaseline = 'middle';
   for (const it of game.items) {
@@ -943,12 +999,13 @@ function numberDone(it, p) {
   it.done = true;
   fillAt(p.x, p.y, it.id);
   drawNumbers();
-  if (game.items.every(x => x.done)) { setTimeout(celebrate, 350); return; }
+  const run = game.run;
+  if (game.items.every(x => x.done)) { setTimeout(() => { if (run === game.run) celebrate(); }, 350); return; }
   // when one color is finished, move on to the next one
   if (!game.items.some(x => !x.done && x.color === state.color)) {
     const next = game.palette.find(c => game.items.some(x => !x.done && x.color === c));
     const finished = state.color;
-    if (next) setTimeout(() => { if (state.color !== finished) return; state.color = next; refreshToolbar(); drawNumbers(); }, 400);
+    if (next) setTimeout(() => { if (run !== game.run || state.color !== finished) return; state.color = next; refreshToolbar(); drawNumbers(); }, 400);
   }
 }
 
@@ -1051,7 +1108,7 @@ async function finishDots(animate) {
 const SCRATCH_DONE = 0.72;
 async function startScratch() {
   game.kind = 'scratch';
-  const run = game.run, done = await db.get('paint', `${saveKey(state.pic.id)}:done`);
+  const run = game.run, r = await db.read('paint', `${saveKey(state.pic.id)}:done`), done = r.ok ? r.value : state.had;   // only a revealed picture gets saved
   if (run !== game.run) return;
   if (done) { endScratch(); return; }
   pctx.clearRect(0, 0, SIZE, SIZE);
@@ -1133,13 +1190,10 @@ if (!LAYOUTS[pieceCount]) pieceCount = 6;
 async function startPuzzle() {
   game.kind = 'puzzle';
   const pic = state.pic, run = game.run;
-  await saving.get(pic.id);
-  const own = await db.get('paint', pic.id), ownStickers = await db.get('paint', `${pic.id}:stickers`);
+  const { bmp } = await savedPicture(pic.id), ownStickers = await db.get('paint', `${pic.id}:stickers`);
   if (run !== game.run) return;
   pctx.clearRect(0, 0, SIZE, SIZE);
-  let drawn = false;
-  if (own) { try { const bmp = await createImageBitmap(own); if (run !== game.run) return; pctx.drawImage(bmp, 0, 0, SIZE, SIZE); bmp.close(); drawn = true; } catch (e) {} }
-  if (!drawn) colorIn();
+  if (bmp) { pctx.drawImage(bmp, 0, 0, SIZE, SIZE); bmp.close(); } else colorIn();
   try { state.stickers = ownStickers ? JSON.parse(ownStickers) : []; } catch (e) { state.stickers = []; }
   const whole = composite(1024); game.url = whole.toDataURL('image/jpeg', 0.9); whole.width = 0;
   state.stickers = []; renderStickers();
@@ -1207,10 +1261,7 @@ function finishPuzzle() {
 async function startFind() {
   game.kind = 'find';
   const pic = state.pic, run = game.run;
-  await saving.get(pic.id);
-  const own = await db.get('paint', pic.id);          // the child's own coloring, if there is one
-  let bmp = null;
-  if (own) try { bmp = await createImageBitmap(own); } catch (e) {}
+  const { bmp } = await savedPicture(pic.id);         // the child's own coloring, if there is one
   if (run !== game.run) return;
   pctx.clearRect(0, 0, SIZE, SIZE);
   colorIn();
@@ -1265,25 +1316,29 @@ function findDown(p) {
 
 // ----- monster maker: choose parts, then color the monster like any other picture -----
 const MONSTERS = 'monster-list';
-const loadMonsters = async () => { try { return JSON.parse(await db.get('paint', MONSTERS) || '[]'); } catch (e) { return []; } };
-const saveMonsters = list => db.put('paint', MONSTERS, JSON.stringify(list));
+// null when the list could not be read: then it is not saved either
+const loadMonsters = async () => { const r = await db.read('paint', MONSTERS); try { return r.ok ? JSON.parse(r.value || '[]') : null; } catch (e) { return null; } };
+let listJob = Promise.resolve();       // changes to the list wait for each other
+const changeMonsters = fn => listJob = listJob.then(async () => { const list = await loadMonsters(), next = list && fn(list); if (next) await db.put('paint', MONSTERS, JSON.stringify(next)); return !!list; });
 const monsterPic = m => ({ id: m.id, title: 'Monster', svg: monsterSvg(m.parts), monster: m });
 async function renderMonsters(grid) {
-  const list = await loadMonsters();
+  const list = await loadMonsters() || [];
   if (mode !== 'monster') return;
   grid.innerHTML = '';
   const add = el('button', 'tile', `<div class="thumb plus">${monsterSvg({ body: 0, eyes: 0, mouth: 0, top: 1, arms: 0, legs: 0, tummy: 1 })}<b>+</b></div>`);
   add.setAttribute('aria-label', 'New monster'); add.onclick = async () => {
     if (add.disabled) return; add.disabled = true;
-    const now = await loadMonsters(), m = { id: `monster-${1 + now.reduce((n, q) => Math.max(n, +q.id.slice(8)), 0)}`, parts: randomMonster(), building: true };
-    await saveMonsters([m, ...now]); pop(700);
-    openMonster(m);
+    const me = opening, here = () => mode === 'monster' && me === opening, m = { id: `monster-${Date.now()}`, parts: randomMonster(), building: true };   // this id when the list cannot be read
+    await changeMonsters(now => { if (!here()) return null; m.id = `monster-${1 + now.reduce((n, q) => Math.max(n, +q.id.slice(8)), 0)}`; return [m, ...now]; });
+    if (!here()) return;              // the child has already gone somewhere else
+    pop(700); openMonster(m);
   };
   grid.append(add);
   for (const m of list) {
     const t = el('button', 'tile'), th = el('div', 'thumb', monsterSvg(m.parts));
     t.setAttribute('aria-label', 'Monster'); t.append(th); t.onclick = () => openMonster(m); grid.append(t);
-    if (!m.building) db.get('thumbs', saveKey(m.id)).then(url => { if (url) th.innerHTML = `<img src="${url}" alt="">`; });
+    const key = `monster:${m.id}`;
+    if (!m.building) Promise.resolve(saving.get(key)).then(() => db.get('thumbs', key)).then(url => { if (url) th.innerHTML = `<img src="${url}" alt="">`; });
   }
 }
 async function openMonster(m) {
@@ -1291,7 +1346,7 @@ async function openMonster(m) {
   await openPicture(monsterPic(m));
   if (m.building && state.pic.monster === m && state.ready) startBuilder();
 }
-const keepMonster = async m => { const list = await loadMonsters(); await saveMonsters(list.map(q => q.id === m.id ? { id: m.id, parts: m.parts, building: m.building } : q)); };
+const keepMonster = m => changeMonsters(list => { const now = { id: m.id, parts: m.parts, building: m.building }; return list.some(q => q.id === m.id) ? list.map(q => q.id === m.id ? now : q) : [now, ...list]; });
 let partTab = 'body';
 function startBuilder() {
   const m = state.pic.monster;
@@ -1305,8 +1360,11 @@ function drawBuilder() {
   button(bar, 'tool dice', '🎲', 'surprise', () => { m.parts = randomMonster(); pop(760); changed(); });
   for (const { key } of PARTS) button(bar, 'tool part' + (key === partTab ? ' sel' : ''), partSvg(key, Math.max(['top', 'tummy'].includes(key) ? 1 : 0, m.parts[key]), m.parts.body), key, () => { partTab = key; pop(600); drawBuilder(); });
   button(bar, 'tool go', '🎨', 'color it', async () => {
-    m.building = false; await keepMonster(m); pop(880);
-    if (state.pic.monster === m) openPicture(monsterPic(m));
+    const me = opening, key = saveKey(m.id);
+    m.building = false; pop(880);
+    await saving.get(key); await db.del('thumbs', key);      // the small picture of how it looked before
+    await keepMonster(m);
+    if (me === opening) openPicture(monsterPic(m));
   });
   choices.innerHTML = ''; choices.className = 'bar colors choices';
   for (let i = 0; i < PARTS.find(q => q.key === partTab).n; i++) button(choices, 'thing' + (i === m.parts[partTab] ? ' sel' : ''), partSvg(partTab, i, m.parts.body), `${partTab} ${i + 1}`, () => { m.parts[partTab] = i; pop(500 + i * 60); changed(); });
@@ -1319,12 +1377,13 @@ function showMonster(jump) {
   $('#puzzle').innerHTML = `<div class="monster${jump ? ' jump' : ''}">${monsterSvg(state.pic.monster.parts)}</div>`;
 }
 async function removeMonster() {
-  const m = state.pic.monster, key = saveKey(m.id);
-  await saveMonsters((await loadMonsters()).filter(q => q.id !== m.id));
+  const m = state.pic.monster, key = saveKey(m.id), me = opening;
   clearTimeout(state.saveTimer); state.saveTimer = 0;
-  await saving.get(key);
-  await db.del('paint', key); await db.del('paint', `${key}:stickers`); await db.del('thumbs', key);
-  pop(250); $('#backBtn').click();
+  if (await changeMonsters(list => list.filter(q => q.id !== m.id))) {
+    await saving.get(key);
+    await db.del('paint', key); await db.del('paint', `${key}:stickers`); await db.del('thumbs', key);
+  }
+  if (me === opening) { pop(250); $('#backBtn').click(); }
 }
 
 // ----- the picture dances -----
@@ -1389,7 +1448,9 @@ function moveSticker(st) {
 const stickerText = () => JSON.stringify(state.stickers.map(({ e, x, y, s }) => ({ e, x, y, s })));
 function saveStickers() {
   if (!state.pic) return;
-  db.put('paint', `${saveKey(state.pic.id)}:stickers`, stickerText());
+  const key = `${saveKey(state.pic.id)}:stickers`, unread = state.unread, text = stickerText();
+  if (!unread.stickers) db.put('paint', key, text);
+  else db.read('paint', key).then(old => { if (old.ok && !old.value) { unread.stickers = false; db.put('paint', key, text); } });
   if (!game.kind) scheduleSave();   // refresh the thumbnail
 }
 function dragSticker(st) {
@@ -1434,8 +1495,8 @@ function celebrate() {
     x: SIZE / 2 + rand(-80, 80) * k, y: SIZE * 0.55, vx: rand(-9, 9) * k, vy: rand(-22, -8) * k,
     s: rand(5, 10) * k, c: cols[i % cols.length], r: rand(0, 6), vr: rand(-0.3, 0.3),
   });
-  [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => pop(f), i * 110));
   const t0 = performance.now(), run = game.run;
+  [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => { if (run === game.run) pop(f); }, i * 110));
   const step = now => {
     if (run !== game.run) return;
     fctx.clearRect(0, 0, SIZE, SIZE);

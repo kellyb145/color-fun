@@ -122,5 +122,102 @@ async function check(name, fn, options) {
     await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(300); ok(await h.page.locator('.go:visible').count() === 1, 'does not go back to choosing parts');
     await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(500); ok(await h.page.locator('#packGrid .tile').count() === 1, 'was not removed');
   });
+
+  // ----- when saving or reading goes wrong. The faults are put into the browser's own storage functions. -----
+  const faults = h => h.page.evaluate(() => {
+    const D = IDBDatabase.prototype, S = IDBObjectStore.prototype, real = { tx: D.transaction, get: S.get, put: S.put };
+    window.fault = {};
+    D.transaction = function (...a) {
+      window.lastDb = this; return real.tx.apply(this, a);
+    };
+    S.put = function (...a) { const q = real.put.apply(this, a); if (fault.full) q.addEventListener('success', () => this.transaction.abort()); return q; };   // what a full device does: abort, no error
+    S.get = function (k) { if (fault.read > 0 && (!fault.key || fault.key === k)) { fault.read--; throw new Error('read fails'); } return real.get.call(this, k); };
+    window.stored = async k => { const d = await new Promise(r => { const q = indexedDB.open('colorfun'); q.onsuccess = () => r(q.result); }); const v = await new Promise(r => { const q = real.get.call(real.tx.call(d, 'paint', 'readonly').objectStore('paint'), k); q.onsuccess = () => r(q.result); }); d.close(); return v && (v.size || v); };
+  });
+  const leave = async h => { await h.tap('#backBtn'); await wait(500); };
+  await check('storage: a full device', async h => {
+    await faults(h); await h.open('color', 'food-donut'); await h.page.evaluate(() => { fault.full = true; });
+    await h.tapAt(500, 180); await wait(1300); const n = await h.painted(); await leave(h);
+    await Promise.race([h.open('color', 'food-donut'), wait(8000)]);
+    ok(await h.page.evaluate(() => __colorfun.state.ready), 'the picture never opens again'); ok(await h.painted() === n, 'the coloring is gone while the app is still open');
+    await h.tapAt(20, 20); await wait(400); ok(await h.painted() > n, 'cannot be colored');
+    await h.page.evaluate(() => { fault.full = false; }); await h.tap('#backBtn'); await wait(900); ok(await h.page.evaluate(() => stored('food-donut')) > 1000, 'not saved once there is room again');
+  });
+  await check('storage: reading fails once, and always', async h => {
+    await faults(h); await h.open('color', 'food-donut'); await h.tapAt(500, 180); await wait(400); const n = await h.painted(); await leave(h);
+    await h.page.evaluate(() => { fault.key = 'food-donut'; fault.read = 1; }); await h.open('color', 'food-donut'); ok(await h.painted() === n, 'one failed read shows an empty page'); await leave(h);
+    const size = await h.page.evaluate(() => stored('food-donut'));
+    await h.page.evaluate(() => { fault.read = 1e9; }); await h.open('color', 'food-donut'); await h.tapAt(20, 20); await wait(400); ok(await h.painted() > 1000, 'cannot be colored'); await wait(1000); await leave(h);
+    ok(await h.page.evaluate(() => stored('food-donut')) === size, 'the saved picture was overwritten');
+    await h.page.evaluate(() => { fault.read = 0; }); await h.open('color', 'food-donut'); ok(await h.painted() === n, 'the saved picture is gone');
+  });
+  await check('storage: the saved picture cannot be shown', async h => {
+    await faults(h); await h.open('color', 'food-donut'); await h.tapAt(500, 180); await wait(400); const n = await h.painted(); await leave(h); const size = await h.page.evaluate(() => stored('food-donut'));
+    await h.page.evaluate(() => { window.realBitmap = createImageBitmap; window.createImageBitmap = () => Promise.reject(new Error('x')); });
+    await h.open('color', 'food-donut'); await h.tapAt(20, 20); await wait(1400); await leave(h); ok(await h.page.evaluate(() => stored('food-donut')) === size, 'the saved picture was overwritten');
+    await h.page.evaluate(() => { window.createImageBitmap = realBitmap; }); await h.open('color', 'food-donut'); ok(await h.painted() === n, 'the saved picture is gone'); await leave(h);
+    await h.page.evaluate(() => { window.createImageBitmap = () => Promise.reject(new Error('x')); }); await h.open('color', 'food-donut'); await h.tap('#trashBtn'); await h.tap('#confirmYes'); await h.tapAt(20, 20); await wait(1400); await leave(h);
+    await h.page.evaluate(() => { window.createImageBitmap = realBitmap; }); await h.open('color', 'food-donut'); ok(await h.painted() > 1000 && await h.painted() !== n, 'a broken picture cannot be started over');
+  });
+  await check('storage: stickers and the reveal survive a failed read', async h => {
+    await faults(h); await h.open('color', 'food-donut'); await h.tap('#stickerBtn'); await h.tap('.traysticker'); await wait(300); await leave(h);
+    await h.page.evaluate(() => { fault.key = 'food-donut:stickers'; fault.read = 1e9; }); await h.open('color', 'food-donut'); await h.tap('#stickerBtn'); await h.tap('.traysticker'); await h.tap('#stickerBtn'); await h.tap('.traysticker'); await wait(300); await leave(h);
+    await h.page.evaluate(() => { fault.read = 0; }); await h.open('color', 'food-donut'); ok(await h.page.locator('.sticker').count() === 1, 'the saved stickers were overwritten');
+    await h.open('scratch', 'food-cake'); const rows = []; for (let y = 30; y < 1000; y += 55) rows.push([10, y], [350, y], [700, y], [990, y]); await h.drag(rows); await h.until(() => __colorfun.game.kind === null); await wait(1300); await leave(h);
+    await h.page.evaluate(() => { fault.key = 'scratch:food-cake:done'; fault.read = 1e9; }); await h.open('scratch', 'food-cake'); ok(await h.page.evaluate(() => __colorfun.game.kind) === null, 'the colored picture is covered again');
+  });
+  await check('storage: the connection is lost', async h => {
+    await faults(h); await h.open('color', 'food-donut'); await h.tapAt(500, 180); await wait(1300); await h.page.evaluate(() => lastDb.close());
+    await h.tapAt(20, 20); await wait(1300); const n = await h.painted(); await leave(h); await h.open('color', 'food-donut'); ok(await h.painted() === n, 'later coloring is not saved');
+  });
+  await check('storage: the list of monsters survives a failed read', async h => {
+    await faults(h); await h.page.evaluate(() => __colorfun.setMode('monster')); await h.tap('button[aria-label="New monster"]'); await wait(700); await h.tap('.go'); await wait(700); await leave(h);
+    const list = await h.page.evaluate(() => stored('monster-list')); await h.page.evaluate(() => { fault.key = 'monster-list'; fault.read = 1e9; __colorfun.setMode('monster'); }); await wait(300);
+    await h.tap('button[aria-label="New monster"]'); await wait(900); ok(await h.page.locator('.go:visible').count() === 1, 'no new monster can be made'); await h.tap('.dice'); await wait(300);
+    ok(await h.page.evaluate(() => stored('monster-list')) === list, 'the list was overwritten');
+    await h.page.evaluate(() => { fault.read = 0; }); await h.tap('.dice'); await wait(300); await h.tap('#backBtn'); await wait(500); ok(await h.page.locator('#packGrid .tile').count() === 3, 'not both monsters are on the shelf');
+  });
+  await check('storage: nothing works at all', async h => {
+    await h.page.evaluate(() => { IDBDatabase.prototype.transaction = function () { return { objectStore: () => ({ get: () => ({}), put: () => ({}), delete: () => ({}) }), abort() {} }; }; });   // never answers
+    await Promise.race([h.open('color', 'food-donut'), wait(14000)]); ok(await h.page.evaluate(() => __colorfun.state.ready), 'waits forever'); await h.tapAt(500, 180); await wait(400); ok(await h.painted() > 1000, 'cannot be colored');
+  });
+
+  // ----- quick fingers -----
+  await check('monster: a changed monster gets a new tile', async h => {
+    await h.page.evaluate(() => __colorfun.setMode('monster')); await h.tap('button[aria-label="New monster"]'); await wait(700); await h.page.locator('#colors .thing').nth(0).tap(); await h.tap('.go'); await wait(800);
+    await h.tapAt(500, 700); await wait(1300); await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(500); await h.page.locator('#colors .thing').nth(5).tap(); await h.tap('.go'); await wait(800); await h.tap('#backBtn'); await wait(600);
+    const old = await h.page.evaluate(() => { const i = document.querySelectorAll('#packGrid .tile')[1].querySelector('img'); return !!i; }); ok(!old, 'the tile still shows the old monster');
+  });
+  await check('color: the app is put away during a fill and during a stroke', async h => {
+    const hide = () => h.page.evaluate(() => { Object.defineProperty(document, 'hidden', { get: () => true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); delete document.hidden; });
+    const saved = id => h.page.evaluate(async id => { await __colorfun.saving.get(id); const d = await new Promise(r => { const q = indexedDB.open('colorfun'); q.onsuccess = () => r(q.result); }); const b = await new Promise(r => { const q = d.transaction('paint').objectStore('paint').get(id); q.onsuccess = () => r(q.result); }); d.close(); if (!b) return 0; const m = await createImageBitmap(b), c = document.createElement('canvas'); c.width = c.height = 1536; const x = c.getContext('2d'); x.drawImage(m, 0, 0); const p = x.getImageData(0, 0, 1536, 1536).data; let n = 0; for (let i = 3; i < p.length; i += 4) if (p[i] > 40) n++; return n; }, id);
+    await h.open('color', 'food-donut'); await h.page.evaluate(() => { __colorfun.fillAt(768, 276); }); await hide(); ok(await saved('food-donut') > 50000, 'the fill was not saved');
+    await h.open('color', 'food-cake'); await h.tap('.tool[data-tool=marker]'); const cdp = await h.page.context().newCDPSession(h.page), [x, y] = await h.at(300, 300), t = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+    await t('touchStart', x, y); await t('touchMove', x + 40, y + 20); await wait(100); await hide(); ok(await saved('food-cake') > 300, 'the stroke was not saved'); await t('touchEnd');
+    await h.tapAt(500, 500); await wait(100); ok(await h.painted() > 300, 'cannot go on');
+  });
+  await check('puzzle: another piece count right after the last piece', async h => {
+    await h.open('puzzle', 'food-cake'); await h.page.locator('#levels .level').nth(0).tap(); await wait(200);
+    for (let i = 0; i < 4; i++) { const p = await h.page.evaluate(i => { const q = __colorfun.game.pieces[i]; q.el.style.zIndex = 999; return [q.x + q.w / 2, q.y + q.h / 2, q.tx + q.w / 2, q.ty + q.h / 2].map(v => v * 1000); }, i); await h.drag([[p[0], p[1]], [p[2], p[3]]]); }
+    await h.page.evaluate(() => document.querySelectorAll('#levels .level')[2].click()); await wait(700); ok(await h.page.locator('.piece').count() === 9, 'the new puzzle is gone');
+  });
+  await check('dots: another level while the picture appears', async h => {
+    await h.open('dots', 'food-taco'); const dots = await h.page.evaluate(() => __colorfun.game.dots.map(d => [d.x / 1.536, d.y / 1.536])); await h.drag([...dots, dots[0]]);
+    await h.until(() => +document.querySelector('#fx').style.opacity < 0.8); await h.page.evaluate(() => document.querySelectorAll('#levels .level')[1].click()); await wait(1200);
+    ok(await h.page.evaluate(() => getComputedStyle(document.querySelector('#fx')).opacity) === '1', 'the top layer stays faint'); ok(await h.page.evaluate(() => getComputedStyle(document.querySelector('#lines')).opacity) === (await h.page.evaluate(() => __colorfun.game.kind) === 'dots' ? '0.12' : '1'), 'the outline stays faint');
+  });
+  await check('monster: another mode right after +', async h => {
+    await h.page.evaluate(() => __colorfun.setMode('monster')); await wait(300);
+    await h.page.evaluate(() => { document.querySelector('[aria-label="New monster"]').click(); document.querySelector('.mode').click(); }); await wait(1000);
+    ok(await h.page.evaluate(() => document.querySelector('.screen.active').id) === 'home', 'the monster opens in another mode');
+  });
+  await check('number: leaving right after the last space', async h => {
+    await h.open('number', 'food-donut'); await h.page.evaluate(() => { window.sounds = 0; const o = AudioContext.prototype.createOscillator; AudioContext.prototype.createOscillator = function () { sounds++; return o.call(this); }; });
+    for (let round = 0; round < 60; round++) {
+      const it = await h.page.evaluate(() => { const C = __colorfun, left = C.game.items.filter(t => !t.done); if (left.length < 2 && !left.length) return null; const t = left[0], r = C.state.regions[t.id], L = C.state.labels, rows = []; for (let y = r.y0 + 8; y < r.y1; y += 36) { let a = -1, b = -1; for (let x = r.x0; x <= r.x1; x++) if (L[y * 1536 + x] === t.id) { if (a < 0) a = x; b = x; } if (a >= 0) rows.push([a / 1.536, y / 1.536], [b / 1.536, y / 1.536]); } document.querySelector(`.swatch[data-color="${t.color}"]`).click(); return [[t.x / 1.536, t.y / 1.536], ...rows]; });
+      if (!it) break; await h.drag(it);
+    }
+    await h.page.evaluate(() => { document.querySelector('#backBtn').click(); window.sounds = 0; }); ok(await h.page.evaluate(() => __colorfun.game.items.every(t => t.done)), 'not finished'); await wait(900); ok(await h.page.evaluate(() => sounds) === 0, 'the celebration still plays');
+  });
   console.log(bad ? `${bad} checks went wrong` : 'all checks passed'); process.exitCode = bad ? 1 : 0;
 })();
