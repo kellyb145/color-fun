@@ -8,7 +8,7 @@ const files = ['index.html', 'style.css', ...fs.readdirSync(root).filter(f => /\
 const hash = crypto.createHash('sha256');
 // line endings differ between computers; the name must not
 for (const f of files) { const b = fs.readFileSync(at(f)); hash.update(f).update(/\.png$/.test(f) ? b : b.toString('utf8').replace(/\r\n/g, '\n')); }
-const old = fs.readFileSync(at('sw.js'), 'utf8');
+const old = fs.readFileSync(at('sw.js'), 'utf8').replace(/\r\n/g, '\n');
 const made = old.replace(/const CACHE = .*;/, `const CACHE = 'colorfun-${hash.digest('hex').slice(0, 12)}';`)
   .replace(/const FILES = \[[\s\S]*?\n\];/, `const FILES = [\n  './',\n${files.map(f => `  '${f}',`).join('\n')}\n];`);
 const size = files.reduce((n, f) => n + fs.statSync(at(f)).size, 0);
