@@ -1,5 +1,6 @@
-// Offline support: cache everything on install, serve cache first, refresh in the background.
-const CACHE = 'colorfun-v5';
+// Offline support. All files of one version are stored together and served from there, so a page never
+// mixes old and new files. Change the cache name with every release.
+const CACHE = 'colorfun-v6';
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   'art/index.js', 'art/animals.js', 'art/ocean.js', 'art/vehicles.js', 'art/space.js', 'art/fantasy.js', 'art/halloween.js', 'art/gemini.js',
@@ -10,17 +11,15 @@ const FILES = [
   'art/extras/thanksgiving.js', 'art/extras/christmas.js', 'art/extras/winter.js',
 ];
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // 'reload': straight from the site, not from the browser's own cache, which may still hold the last version
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+  // only this app's old caches: other apps can live on the same web address
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('colorfun-') && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(caches.open(CACHE).then(async cache => {
-    const hit = await cache.match(e.request, { ignoreSearch: true });
-    const net = fetch(e.request).then(r => { if (r.ok) cache.put(e.request, r.clone()); return r; }).catch(() => hit);
-    return hit || net;
-  }));
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  e.respondWith(caches.open(CACHE).then(c => c.match(e.request, { ignoreSearch: true })).then(hit => hit || fetch(e.request)));
 });
