@@ -143,6 +143,18 @@ async function check(name, fn, options) {
     await h.tapAt(20, 20); await wait(400); ok(await h.painted() > n, 'cannot be colored');
     await h.page.evaluate(() => { fault.full = false; }); await h.tap('#backBtn'); await wait(900); ok(await h.page.evaluate(() => stored('food-donut')) > 1000, 'not saved once there is room again');
   });
+  await check('storage: a retried save never replaces a newer one', async h => {
+    await faults(h); await h.open('color', 'food-donut'); await h.page.evaluate(() => { fault.full = true; });
+    await h.tapAt(500, 180); await wait(1300); const n = await h.painted(); await h.page.evaluate(() => { fault.full = false; });
+    await h.tapAt(20, 20); await wait(400); const m = await h.painted(); ok(m > n, 'cannot be colored'); await leave(h); await wait(1200);
+    await h.page.reload(); await h.until(() => window.__colorfun); await h.open('color', 'food-donut'); ok(await h.painted() === m, 'the older picture came back');
+  });
+  await check('storage: leaving works when the small picture cannot be made', async h => {
+    await h.open('color', 'food-donut'); await h.tapAt(500, 180); await wait(400); const n = await h.painted();
+    await h.page.evaluate(() => { const o = HTMLCanvasElement.prototype.toDataURL; HTMLCanvasElement.prototype.toDataURL = function (...a) { HTMLCanvasElement.prototype.toDataURL = o; throw new Error('no memory'); }; });
+    await h.tap('#backBtn'); await wait(600); ok(await h.page.evaluate(() => document.querySelector('.screen.active').id) !== 'draw', 'the back button does nothing');
+    await h.open('color', 'food-donut'); ok(await h.painted() === n, 'the coloring is lost');
+  });
   await check('storage: reading fails once, and always', async h => {
     await faults(h); await h.open('color', 'food-donut'); await h.tapAt(500, 180); await wait(400); const n = await h.painted(); await leave(h);
     await h.page.evaluate(() => { fault.key = 'food-donut'; fault.read = 1; }); await h.open('color', 'food-donut'); ok(await h.painted() === n, 'one failed read shows an empty page'); await leave(h);
@@ -210,6 +222,12 @@ async function check(name, fn, options) {
     await h.page.evaluate(() => __colorfun.setMode('monster')); await wait(300);
     await h.page.evaluate(() => { document.querySelector('[aria-label="New monster"]').click(); document.querySelector('.mode').click(); }); await wait(1000);
     ok(await h.page.evaluate(() => document.querySelector('.screen.active').id) === 'home', 'the monster opens in another mode');
+  });
+  await check('monster: a tap while it is being removed', async h => {
+    await h.page.evaluate(() => __colorfun.setMode('monster')); await wait(300); await h.tap('[aria-label="New monster"]'); await wait(900);
+    await h.page.evaluate(() => { document.querySelector('#confirmYes').click(); document.querySelector('#colors .thing').click(); }); await wait(1000);
+    await h.page.reload(); await h.until(() => window.__colorfun); await h.page.evaluate(() => __colorfun.setMode('monster')); await wait(600);
+    ok(await h.page.locator('[aria-label="Monster"]').count() === 0, 'the removed monster is back');
   });
   await check('number: leaving right after the last space', async h => {
     await h.open('number', 'food-donut'); await h.page.evaluate(() => { window.sounds = 0; const o = AudioContext.prototype.createOscillator; AudioContext.prototype.createOscillator = function () { sounds++; return o.call(this); }; });

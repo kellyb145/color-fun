@@ -80,8 +80,8 @@ const db = (() => {
     const key = `${store}/${k}`, me = ++count, latest = () => newest.get(key) === me;
     newest.set(key, me);
     const { ok } = await tx(store, 'readwrite', s => s.put(v, k), latest);
-    if (latest()) { if (ok) waiting.delete(key); else waiting.set(key, [store, k, v]); }
-    if (ok) for (const [q, w] of [...waiting]) { if (waiting.get(q) === w) { waiting.delete(q); put(...w); } }
+    if (latest()) { if (ok) waiting.delete(key); else waiting.set(key, [store, k, v, me]); }
+    if (ok) for (const [q, w] of [...waiting]) { if (waiting.get(q) === w && newest.get(q) === w[3]) { waiting.delete(q); put(w[0], w[1], w[2]); } }   // not when a newer save is on its way
     return ok;
   };
   const read = async (store, k) => { const w = waiting.get(`${store}/${k}`); return w ? { ok: true, value: w[2] } : tx(store, 'readonly', s => s.get(k)); };
@@ -687,15 +687,16 @@ function flushSave() {
   if (!state.saveTimer || !state.pic) return;
   clearTimeout(state.saveTimer); state.saveTimer = 0;
   const id = saveKey(state.pic.id);
-  const unread = state.unread, small = composite(320), thumb = small.toDataURL('image/jpeg', 0.8); small.width = 0;
-  if (!unread.paint) db.put('thumbs', id, thumb);
+  const unread = state.unread; let thumb;
+  try { const small = composite(320); thumb = small.toDataURL('image/jpeg', 0.8); small.width = 0; } catch (e) { console.warn('thumbnail', e); }   // the picture itself still counts
+  if (thumb && !unread.paint) db.put('thumbs', id, thumb);
   // the picture is stored a moment later; whoever opens it before that waits for it (see openPicture)
   const job = new Promise(r => paint.toBlob(r, 'image/png')).then(async b => {
     if (!b) return;
     if (unread.paint) {                // there may be a saved picture that could not be read: never save over it
       const old = await db.read('paint', id);
       if (!old.ok || old.value) return;
-      unread.paint = false; db.put('thumbs', id, thumb);
+      unread.paint = false; if (thumb) db.put('thumbs', id, thumb);
     }
     await db.put('paint', id, b);
   }).catch(e => console.warn('save', e)).then(() => { if (saving.get(id) === job) saving.delete(id); });
@@ -1346,7 +1347,7 @@ async function openMonster(m) {
   await openPicture(monsterPic(m));
   if (m.building && state.pic.monster === m && state.ready) startBuilder();
 }
-const keepMonster = m => changeMonsters(list => { const now = { id: m.id, parts: m.parts, building: m.building }; return list.some(q => q.id === m.id) ? list.map(q => q.id === m.id ? now : q) : [now, ...list]; });
+const keepMonster = m => changeMonsters(list => { if (m.gone) return null; const now = { id: m.id, parts: m.parts, building: m.building }; return list.some(q => q.id === m.id) ? list.map(q => q.id === m.id ? now : q) : [now, ...list]; });
 let partTab = 'body';
 function startBuilder() {
   const m = state.pic.monster;
@@ -1377,7 +1378,7 @@ function showMonster(jump) {
   $('#puzzle').innerHTML = `<div class="monster${jump ? ' jump' : ''}">${monsterSvg(state.pic.monster.parts)}</div>`;
 }
 async function removeMonster() {
-  const m = state.pic.monster, key = saveKey(m.id), me = opening;
+  const m = state.pic.monster, key = saveKey(m.id), me = opening; m.gone = true;
   clearTimeout(state.saveTimer); state.saveTimer = 0;
   if (await changeMonsters(list => list.filter(q => q.id !== m.id))) {
     await saving.get(key);

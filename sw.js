@@ -1,6 +1,6 @@
 // Offline support. All files of one version are stored together and served from there, so a page never
 // mixes old and new files. The list and the cache name are written by tools/build-sw.js.
-const CACHE = 'colorfun-d45fd6d81006';
+const CACHE = 'colorfun-e4cd22ff3387';
 const FILES = [
   './',
   'app.js',
