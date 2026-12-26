@@ -16,7 +16,7 @@ async function check(name, fn, options) {
     open: async (mode, id) => { await page.evaluate(([m, id]) => { const C = __colorfun; C.setMode(m); return C.openPicture(C.PACKS.flatMap(p => p.pictures).find(p => p.id === id)); }, [mode, id]); },
     // position in the picture (0..1000) to position on the screen
     at: async (x, y) => { const b = await page.locator('#board').boundingBox(); return [b.x + x * b.width / 1000, b.y + y * b.height / 1000]; },
-    drag: async pts => { const b = await page.locator('#board').boundingBox(), q = pts.map(([x, y]) => [b.x + x * b.width / 1000, b.y + y * b.height / 1000]); await touch('touchStart', ...q[0]); for (const p of q.slice(1)) await touch('touchMove', ...p); await touch('touchEnd'); },
+    drag: async pts => { const b = await page.locator('#board').boundingBox(), q = pts.map(([x, y]) => [b.x + x * b.width / 1000, b.y + y * b.height / 1000]); await touch('touchStart', ...q[0]); for (const p of [...q.slice(1), q.at(-1), q.at(-1)]) { await wait(20); await touch('touchMove', ...p); } await touch('touchEnd'); },   // slows down like a finger: after a flick Chrome ignores the next tap
     tapAt: async (x, y) => { const [u, v] = await h.at(x, y); await touch('touchStart', u, v); await touch('touchEnd'); },
     painted: () => page.evaluate(() => { const d = document.querySelector('#paint').getContext('2d').getImageData(0, 0, 1536, 1536).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++; return n; }),
     until: (fn, arg) => page.waitForFunction(fn, arg, { timeout: 15000 }),
