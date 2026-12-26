@@ -1,14 +1,14 @@
 // Usage: NODE_PATH=$(npm root -g) node tools/render-extras.js <pack.js> <extras.js> <outdir>
 // Draws each picture with its color-by-number hints (colored dots) and its connect-the-dots path
 // (red numbered polyline) so the data can be checked by eye.
-const { chromium } = require('playwright');
+const { launch } = require('./lib/browser.js');
 const fs = require('fs'), path = require('path');
 (async () => {
   const [packFile, extrasFile, outDir] = process.argv.slice(2);
   const pack = fs.readFileSync(packFile, 'utf8').replace(/export\s+default/, 'window.__pack =');
   const extras = fs.readFileSync(extrasFile, 'utf8').replace(/export\s+default/, 'window.__extras =');
   fs.mkdirSync(outDir, { recursive: true });
-  const b = await chromium.launch();
+  const b = await launch();
   const p = await b.newPage({ viewport: { width: 1000, height: 1000 } });
   await p.setContent('<body style="margin:0"></body>');
   await p.addScriptTag({ content: pack }); await p.addScriptTag({ content: extras });

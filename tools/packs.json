@@ -1,0 +1,59 @@
+[
+  {"id":"creatures","title":"Creature Friends","icon":"👾","bg":"#c8e6c9","pictures":[
+    {"id":"creatures-lemon","title":"Lemon Monster","from":"cre-lemon"},
+    {"id":"creatures-dragon","title":"Baby Dragon","from":"cre-dragon"},
+    {"id":"creatures-bat","title":"Bat","from":"cre-bat"},
+    {"id":"creatures-fluffy","title":"Fluffy Monster","from":"cre-fluffy","swap":{"#4fc3f7":"#26a69a"}},
+    {"id":"creatures-jelly","title":"Jelly Monster","from":"cre-jelly"},
+    {"id":"creatures-floppy","title":"Floppy Monster","from":"cre-floppy"},
+    {"id":"creatures-unicorn","title":"Unicorn","from":"cre-unicorn"},
+    {"id":"creatures-ladybug","title":"Ladybug","from":"cre-ladybug"},
+    {"id":"creatures-dino","title":"Dinosaur","from":"cre-dino"},
+    {"id":"creatures-party","title":"Birthday Party","from":"cre-party"},
+    {"id":"creatures-seesaw","title":"Seesaw","from":"cre-seesaw"},
+    {"id":"creatures-rocket","title":"Rocket Ride","from":"cre-rocket"}
+  ]},
+  {"id":"valentine","title":"Valentine's","icon":"💝","bg":"#f8bbd0","season":{"from":"01-20","to":"02-14"},"pictures":[
+    {"id":"valentine-card","title":"My Own Card","from":"val-card"},
+    {"id":"valentine-teddy","title":"Teddy","from":"val-teddy"},
+    {"id":"valentine-robot","title":"Robot in Love","from":"val-robot"},
+    {"id":"valentine-cupcake","title":"Cupcake","from":"val-cupcake"},
+    {"id":"valentine-mailbox","title":"Mailbox","from":"val-mailbox"},
+    {"id":"valentine-penguins","title":"Penguins","from":"val-penguins"},
+    {"id":"valentine-puppy","title":"Puppy","from":"val-puppy"},
+    {"id":"valentine-chocolates","title":"Chocolates","from":"val-chocolates"},
+    {"id":"valentine-owls","title":"Owls","from":"val-owls"},
+    {"id":"valentine-kitten","title":"Kitten","from":"val-kitten"},
+    {"id":"valentine-bee","title":"Honey Bee","from":"val-bee"},
+    {"id":"valentine-dino","title":"Dino Hug","from":"val-dino"}
+  ]},
+  {"id":"sports","title":"Sports","icon":"⚽","bg":"#b3e5fc","pictures":[
+    {"id":"sports-soccer","title":"Soccer","from":"spo-soccer"},
+    {"id":"sports-basketball","title":"Basketball","from":"spo-basketball"},
+    {"id":"sports-baseball","title":"Baseball","from":"spo-baseball"},
+    {"id":"sports-football","title":"Football","from":"spo-football"},
+    {"id":"sports-swim","title":"Swimming","from":"spo-swim"},
+    {"id":"sports-gym","title":"Gymnastics","from":"spo-gym"},
+    {"id":"sports-skate","title":"Ice Skating","from":"spo-skate"},
+    {"id":"sports-tennis","title":"Tennis","from":"spo-tennis"},
+    {"id":"sports-karate","title":"Karate","from":"spo-karate"},
+    {"id":"sports-bike","title":"Biking","from":"spo-bike"},
+    {"id":"sports-skateboard","title":"Skateboard","from":"spo-skateboard"},
+    {"id":"sports-hockey","title":"Hockey","from":"spo-hockey"},
+    {"id":"sports-winner","title":"Winners","from":"spo-winner"}
+  ]},
+  {"id":"dinos","title":"Dinosaurs","icon":"🦖","bg":"#fff3c4","pictures":[
+    {"id":"dinos-trex","title":"T-Rex","from":"din-trex"},
+    {"id":"dinos-stego","title":"Stegosaurus","from":"din-stego"},
+    {"id":"dinos-longneck","title":"Long Neck","from":"din-longneck"},
+    {"id":"dinos-tricera","title":"Triceratops","from":"din-tricera"},
+    {"id":"dinos-ptero","title":"Pterodactyl","from":"din-ptero"},
+    {"id":"dinos-hatch","title":"Hatching","from":"din-hatch"},
+    {"id":"dinos-volcano","title":"Volcano","from":"din-volcano"},
+    {"id":"dinos-ankylo","title":"Ankylosaurus","from":"din-ankylo"},
+    {"id":"dinos-mom","title":"Mom and Baby","from":"din-mom"},
+    {"id":"dinos-spino","title":"Fishing","from":"din-spino"},
+    {"id":"dinos-raptor","title":"Scooter","from":"din-raptor"},
+    {"id":"dinos-dig","title":"Dino Dig","from":"din-dig"}
+  ]}
+]

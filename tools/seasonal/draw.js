@@ -85,7 +85,7 @@ function scallopLine(x0, y0, x1, y1, n) {
 }
 
 // faces
-const eye = (cx, cy, r = 20) => `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r}" fill="#000"/><circle cx="${r1(cx + r * 0.3)}" cy="${r1(cy - r * 0.35)}" r="${r1(r * 0.36)}" fill="#fff" stroke="none"/>`;
+const eye = (cx, cy, r = 20) => `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="${r}" fill="#000"/><circle cx="${r1(cx + r * 0.3)}" cy="${r1(cy - r * 0.35)}" r="${r1(r * 0.36)}" fill="#fff" stroke="none" data-c="#ffffff"/>`;
 const eyes = (x1, x2, y, r) => eye(x1, y, r) + eye(x2, y, r);
 const smile = (cx, cy, w = 60, h = 30) => line(`M${cx - w / 2} ${cy} Q${cx} ${cy + h * 2} ${cx + w / 2} ${cy}`);
 const sleepy = (cx, cy, w = 40) => line(`M${cx - w / 2} ${cy} Q${cx} ${cy + w * 0.6} ${cx + w / 2} ${cy}`);

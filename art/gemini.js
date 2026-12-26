@@ -1,4 +1,4 @@
-// Pictures Kelly made with Gemini (cleaned up PNG line art in art/gemini/).
+// Pictures made with Gemini (cleaned up PNG line art in art/gemini/).
 const pics = [
   ['lion', 'Lion'], ['elephant', 'Elephant'], ['giraffe', 'Giraffe'], ['monkey', 'Monkey'],
   ['kitty', 'Kitty'], ['puppy', 'Puppy'], ['piggy', 'Piggy'], ['cow-pig', 'Cow and Pig'],
@@ -8,5 +8,5 @@ const pics = [
 ];
 export default {
   id: 'friends', title: 'New Friends', icon: '🌟',
-  pictures: pics.map(([id, title]) => ({ id: `gem-${id}`, title, src: `art/gemini/${id}.png` })),
+  pictures: pics.map(([id, title]) => ({ id: `gem-${id}`, title, src: `art/gemini/${id}.png`, thumb: `art/thumbs/gem-${id}.png` })),
 };

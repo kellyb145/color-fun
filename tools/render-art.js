@@ -1,12 +1,12 @@
 // Usage: NODE_PATH=$(npm root -g) node render-art.js <pack.js> <outdir>
 // Renders every picture in an art pack to PNG so it can be eyeballed.
-const { chromium } = require('playwright');
+const { launch } = require('./lib/browser.js');
 const fs = require('fs'), path = require('path');
 (async () => {
   const [packFile, outDir] = process.argv.slice(2);
   const src = fs.readFileSync(packFile, 'utf8').replace(/export\s+default/, 'window.__pack =');
   fs.mkdirSync(outDir, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await launch();
   const page = await browser.newPage({ viewport: { width: 1000, height: 1000 } });
   await page.setContent('<html><body style="margin:0;background:#fff"></body></html>');
   await page.addScriptTag({ content: src });

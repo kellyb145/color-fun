@@ -1,26 +1,119 @@
-// Offline support: cache everything on install, serve cache first, refresh in the background.
-const CACHE = 'colorfun-v5';
+// Offline support. All files of one version are stored together and served from there, so a page never
+// mixes old and new files. The list and the cache name are written by tools/build-sw.js.
+const CACHE = 'colorfun-2cde8bb2836d';
 const FILES = [
-  './', 'index.html', 'style.css', 'app.js', 'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png',
-  'art/index.js', 'art/animals.js', 'art/ocean.js', 'art/vehicles.js', 'art/space.js', 'art/fantasy.js', 'art/halloween.js', 'art/gemini.js',
-  'art/thanksgiving.js', 'art/christmas.js', 'art/winter.js',
-  'art/gemini/lion.png', 'art/gemini/elephant.png', 'art/gemini/giraffe.png', 'art/gemini/monkey.png', 'art/gemini/kitty.png', 'art/gemini/puppy.png', 'art/gemini/piggy.png', 'art/gemini/cow-pig.png', 'art/gemini/teddy.png', 'art/gemini/unicorn.png', 'art/gemini/dragon.png', 'art/gemini/triceratops.png', 'art/gemini/whale-shark.png', 'art/gemini/mermaid.png', 'art/gemini/alien.png', 'art/gemini/rocket.png', 'art/gemini/car.png', 'art/gemini/fire-truck.png', 'art/gemini/ghost.png', 'art/gemini/pumpkin.png',
-  'art/extras/index.js', 'art/extras/animals.js', 'art/extras/ocean.js', 'art/extras/vehicles.js',
-  'art/extras/space.js', 'art/extras/fantasy.js', 'art/extras/halloween.js',
-  'art/extras/thanksgiving.js', 'art/extras/christmas.js', 'art/extras/winter.js',
+  './',
+  'app.js',
+  'art/animals.js',
+  'art/christmas.js',
+  'art/creatures.js',
+  'art/creatures/bat.png',
+  'art/creatures/dragon.png',
+  'art/creatures/floppy.png',
+  'art/creatures/fluffy.png',
+  'art/creatures/jelly.png',
+  'art/creatures/ladybug.png',
+  'art/creatures/lemon.png',
+  'art/creatures/rocket.png',
+  'art/dinos.js',
+  'art/extras/animals.js',
+  'art/extras/christmas.js',
+  'art/extras/creatures.js',
+  'art/extras/dinos.js',
+  'art/extras/fantasy.js',
+  'art/extras/food.js',
+  'art/extras/gemini.js',
+  'art/extras/halloween.js',
+  'art/extras/index.js',
+  'art/extras/ocean.js',
+  'art/extras/space.js',
+  'art/extras/sports.js',
+  'art/extras/thanksgiving.js',
+  'art/extras/valentine.js',
+  'art/extras/vehicles.js',
+  'art/extras/winter.js',
+  'art/fantasy.js',
+  'art/food.js',
+  'art/gemini.js',
+  'art/gemini/alien.png',
+  'art/gemini/car.png',
+  'art/gemini/cow-pig.png',
+  'art/gemini/dragon.png',
+  'art/gemini/elephant.png',
+  'art/gemini/fire-truck.png',
+  'art/gemini/ghost.png',
+  'art/gemini/giraffe.png',
+  'art/gemini/kitty.png',
+  'art/gemini/lion.png',
+  'art/gemini/mermaid.png',
+  'art/gemini/monkey.png',
+  'art/gemini/piggy.png',
+  'art/gemini/pumpkin.png',
+  'art/gemini/puppy.png',
+  'art/gemini/rocket.png',
+  'art/gemini/teddy.png',
+  'art/gemini/triceratops.png',
+  'art/gemini/unicorn.png',
+  'art/gemini/whale-shark.png',
+  'art/halloween.js',
+  'art/index.js',
+  'art/ocean.js',
+  'art/space.js',
+  'art/sports.js',
+  'art/sports/soccer.png',
+  'art/thanksgiving.js',
+  'art/thumbs/creatures-bat.png',
+  'art/thumbs/creatures-dragon.png',
+  'art/thumbs/creatures-floppy.png',
+  'art/thumbs/creatures-fluffy.png',
+  'art/thumbs/creatures-jelly.png',
+  'art/thumbs/creatures-ladybug.png',
+  'art/thumbs/creatures-lemon.png',
+  'art/thumbs/creatures-rocket.png',
+  'art/thumbs/gem-alien.png',
+  'art/thumbs/gem-car.png',
+  'art/thumbs/gem-cow-pig.png',
+  'art/thumbs/gem-dragon.png',
+  'art/thumbs/gem-elephant.png',
+  'art/thumbs/gem-fire-truck.png',
+  'art/thumbs/gem-ghost.png',
+  'art/thumbs/gem-giraffe.png',
+  'art/thumbs/gem-kitty.png',
+  'art/thumbs/gem-lion.png',
+  'art/thumbs/gem-mermaid.png',
+  'art/thumbs/gem-monkey.png',
+  'art/thumbs/gem-piggy.png',
+  'art/thumbs/gem-pumpkin.png',
+  'art/thumbs/gem-puppy.png',
+  'art/thumbs/gem-rocket.png',
+  'art/thumbs/gem-teddy.png',
+  'art/thumbs/gem-triceratops.png',
+  'art/thumbs/gem-unicorn.png',
+  'art/thumbs/gem-whale-shark.png',
+  'art/thumbs/sports-soccer.png',
+  'art/valentine.js',
+  'art/vehicles.js',
+  'art/winter.js',
+  'dance.js',
+  'find.js',
+  'icon-180.png',
+  'icon-192.png',
+  'icon-512.png',
+  'index.html',
+  'manifest.json',
+  'monster.js',
+  'style.css',
 ];
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // 'reload': straight from the site, not from the browser's own cache, which may still hold the last version
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+  // only this app's old caches: other apps can live on the same web address
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('colorfun-') && k !== CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(caches.open(CACHE).then(async cache => {
-    const hit = await cache.match(e.request, { ignoreSearch: true });
-    const net = fetch(e.request).then(r => { if (r.ok) cache.put(e.request, r.clone()); return r; }).catch(() => hit);
-    return hit || net;
-  }));
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  e.respondWith(caches.open(CACHE).then(c => c.match(e.request, { ignoreSearch: true })).then(hit => hit || fetch(e.request)));
 });

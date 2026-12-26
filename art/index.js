@@ -8,6 +8,11 @@ import friends from './gemini.js';
 import thanksgiving from './thanksgiving.js';
 import christmas from './christmas.js';
 import winter from './winter.js';
+import creatures from './creatures.js';
+import valentine from './valentine.js';
+import sports from './sports.js';
+import dinos from './dinos.js';
+import food from './food.js';
 
 const blank = {
   id: 'draw', title: 'Draw', icon: '✏️',
@@ -18,4 +23,4 @@ const blank = {
 };
 
 // Order shown on the home screen (packs in season jump to the front).
-export default [thanksgiving, christmas, winter, halloween, friends, animals, ocean, fantasy, vehicles, space, blank];
+export default [creatures, dinos, sports, food, valentine, friends, animals, ocean, fantasy, vehicles, space, winter, christmas, thanksgiving, halloween, blank];

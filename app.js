@@ -1,12 +1,15 @@
 import PACKS from './art/index.js';
 import EXTRAS from './art/extras/index.js';
+import { PARTS, monsterSvg, partSvg, randomMonster } from './monster.js';
+import { LEVELS as FIND_LEVELS, hide, drawThing, thingSvg } from './find.js';
+import { dance } from './dance.js';
 
 // ---------- constants ----------
 const SIZE = 1536;               // internal canvas resolution (square)
 const WALL = 140;                // pixels darker than this are outline
 const DILATE = 4;                // paint tucks this far under the outline
 const MAX_UNDO = 25;
-const MAX_UNDO_BYTES = 140e6;
+const MAX_UNDO_BYTES = 60e6;       // an older iPad closes the page when it uses too much memory
 
 const COLORS = [
   '#e53935', '#fb8c00', '#fdd835', '#9ccc65', '#43a047', '#26a69a', '#4fc3f7',
@@ -23,7 +26,8 @@ const TOOLS = [
 ];
 const SIZES = [0.55, 1, 1.7];
 const STICKERS = ['⭐', '❤️', '🌈', '🦄', '🐶', '🐱', '🐰', '🦋', '🌸', '🍭', '🎈', '👑', '🌙', '☀️', '🚀', '🐠',
-  '🦕', '🍩', '🎃', '🦃', '🍂', '🎄', '🎁', '⛄', '❄️', '🐧', '🦊', '🍓'];
+  '🦕', '🍩', '🎃', '🦃', '🍂', '🎄', '🎁', '⛄', '❄️', '🐧', '🦊', '🍓', '💝', '💌', '🌹', '🤖', '👾', '🦖', '🐝', '🐞',
+  '⚽', '🏀', '🏈', '🏆', '🍕', '🍦', '🧁', '😎'];
 const STICKER_SIZES = [100, 160, 240];          // art units (picture is 1000 wide)
 const NUM_BRUSH = 64;                           // color by number brush width (canvas px)
 const NUM_DONE = 0.8;                           // share of a space that counts as colored in
@@ -35,6 +39,8 @@ const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls)
 const canvas = (w = SIZE, h = SIZE) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
+
+const lightness = hex => parseInt(hex.slice(1, 3), 16) * 0.3 + parseInt(hex.slice(3, 5), 16) * 0.59 + parseInt(hex.slice(5, 7), 16) * 0.11;
 
 // ---------- storage (IndexedDB, failures are non-fatal) ----------
 const db = (() => {
@@ -65,10 +71,15 @@ const db = (() => {
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
 
 // ---------- sound (tiny synthesized pop, no files) ----------
-let audio;
+let audioCtx;
+function sound() {
+  audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state !== 'running') audioCtx.resume();   // iPad pauses it whenever the app was in the background
+  return audioCtx;
+}
 function pop(freq = 520) {
   try {
-    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const audio = sound();
     const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
     o.type = 'sine'; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 2.2, t + 0.08);
     g.gain.setValueAtTime(0.18, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
@@ -95,11 +106,13 @@ const MODES = [
   { id: 'color', icon: '🎨', title: 'Color' },
   { id: 'number', icon: '🔢', title: 'Numbers' },
   { id: 'dots', icon: '⭐', title: 'Dots' },
+  { id: 'find', icon: '🔍', title: 'Find' },
+  { id: 'monster', icon: '👾', title: 'Monsters' },
   { id: 'scratch', icon: '🪄', title: 'Scratch' },
   { id: 'mirror', icon: '🦋', title: 'Mirror' },
   { id: 'puzzle', icon: '🧩', title: 'Puzzle' },
 ];
-const GAMES = ['number', 'dots', 'scratch', 'puzzle'];   // modes that run a game on the picture
+const GAMES = ['number', 'dots', 'scratch', 'puzzle', 'find'];   // modes that run a game on the picture
 let mode = 'color';
 try { mode = localStorage.getItem('colorfun-mode') || 'color'; } catch (e) {}
 if (!MODES.some(m => m.id === mode)) mode = 'color';
@@ -107,6 +120,7 @@ if (!MODES.some(m => m.id === mode)) mode = 'color';
 // Pictures a mode can use: numbers needs color hints or regions, dots needs a dot path.
 function picturesFor(pack) {
   if (mode === 'color') return pack.pictures;
+  if (mode === 'monster') return [];
   if (mode === 'mirror') return pack.id === 'draw' ? pack.pictures : [];
   if (pack.id === 'draw') return [];
   if (mode === 'dots') return pack.pictures.filter(p => EXTRAS[p.id] && EXTRAS[p.id].dots && EXTRAS[p.id].dots.length > 2);
@@ -130,17 +144,20 @@ function renderModes() {
 function renderHome() {
   renderModes();
   const grid = $('#packGrid'); grid.innerHTML = '';
+  if (mode === 'monster') { renderMonsters(grid); return; }
   const packs = [...PACKS].sort((a, b) => inSeason(b) - inSeason(a)).filter(p => picturesFor(p).length);
   for (const pack of packs) {
     const t = el('button', 'tile' + (inSeason(pack) ? ' season' : ''));
     t.append(el('div', 'emoji', pack.icon), el('div', '', pack.title));
+    t.setAttribute('aria-label', pack.title);
     t.onclick = () => openPack(pack);
     grid.append(t);
   }
 }
 
 let currentPack;
-async function openPack(pack) {
+function openPack(pack, back = false) {
+  const top = back ? $('#pack').scrollTop : 0;    // coming back from a picture: stay at the same place
   currentPack = pack;
   $('#packTitle').textContent = `${pack.icon} ${pack.title}`;
   const m = MODES.find(x => x.id === mode);
@@ -148,19 +165,22 @@ async function openPack(pack) {
   const grid = $('#picGrid'); grid.innerHTML = '';
   for (const pic of picturesFor(pack)) {
     const t = el('button', 'tile');
-    const th = el('div', 'thumb', pic.src ? `<img src="${pic.src}" alt="" loading="lazy">` : pic.svg);
+    const th = el('div', 'thumb', pic.src ? `<img src="${pic.thumb || pic.src}" alt="">` : pic.svg);
+    t.setAttribute('aria-label', pic.title);
     t.append(th);
     t.onclick = () => openPicture(pic);
     grid.append(t);
     db.get('thumbs', saveKey(pic.id)).then(url => { if (url) th.innerHTML = `<img src="${url}" alt="">`; });
   }
   show('pack');
+  $('#pack').scrollTop = top;
 }
 
 // ---------- drawing state ----------
 const paint = $('#paint'), lines = $('#lines'), fx = $('#fx'), cover = $('#cover');
-[paint, lines, fx, cover].forEach(c => { c.width = SIZE; c.height = SIZE; });
-const cctx = cover.getContext('2d', { willReadFrequently: true });
+[paint, lines, fx].forEach(c => { c.width = SIZE; c.height = SIZE; });
+cover.width = cover.height = 1;                  // full size only while scratching, to save memory
+const cctx = cover.getContext('2d');
 const pctx = paint.getContext('2d', { willReadFrequently: true });
 const lctx = lines.getContext('2d');
 const fctx = fx.getContext('2d');
@@ -169,23 +189,26 @@ const backup = canvas(), bctx = backup.getContext('2d');
 
 const state = {
   pic: null, tool: 'fill', color: COLORS[0], size: 1, stayInLines: true,
-  labels: null, regions: [], maskCache: new Map(), undo: [], undoBytes: 0, saveTimer: 0, stickers: [],
+  labels: null, regions: [], maskCache: new Map(), undo: [], undoBytes: 0, saveTimer: 0, stickers: [], ready: false,
 };
 
 // Rasterize the picture's line art, build the transparent outline overlay and region label map.
-async function loadLineArt(pic) {
+const labelBuf = new Int16Array(SIZE * SIZE), stackBuf = new Int32Array(SIZE * SIZE);   // reused for every picture
+async function loadLineArt(pic, still) {
   const url = pic.src || URL.createObjectURL(new Blob([pic.svg.replace('<svg', `<svg width="${SIZE}" height="${SIZE}"`)], { type: 'image/svg+xml' }));
   const img = new Image();
   await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+  if (!still()) { if (!pic.src) URL.revokeObjectURL(url); return; }
   const src = canvas(), c = src.getContext('2d', { willReadFrequently: true });
   c.fillStyle = '#fff'; c.fillRect(0, 0, SIZE, SIZE);
   c.drawImage(img, 0, 0, SIZE, SIZE);
   if (!pic.src) URL.revokeObjectURL(url);
   const data = c.getImageData(0, 0, SIZE, SIZE).data;
+  src.width = src.height = 0;      // Safari keeps canvas memory for a long time unless it is given back
 
   // outline overlay: darkness becomes alpha, so white areas are see-through
   const ov = lctx.createImageData(SIZE, SIZE), o = ov.data;
-  const N = SIZE * SIZE, labels = new Int32Array(N);
+  const N = SIZE * SIZE, labels = labelBuf.fill(0);
   for (let i = 0, j = 0; i < N; i++, j += 4) {
     const lum = (data[j] * 0.3 + data[j + 1] * 0.59 + data[j + 2] * 0.11);
     o[j + 3] = 255 - lum;
@@ -196,7 +219,7 @@ async function loadLineArt(pic) {
 
   // connected components of non-outline pixels (scanline flood fill)
   const regions = [null];
-  const stack = new Int32Array(N);
+  const stack = stackBuf;
   for (let start = 0; start < N; start++) {
     if (labels[start] !== 0) continue;
     const id = regions.length;
@@ -241,13 +264,16 @@ function regionMask(id) {
   const w = Math.min(SIZE, r.x1 + DILATE + 1) - x0, h = Math.min(SIZE, r.y1 + DILATE + 1) - y0;
   const raw = canvas(w, h), rc = raw.getContext('2d');
   const im = rc.createImageData(w, h), d = im.data, L = state.labels;
+  const other = rc.createImageData(w, h), o = other.data;      // neighbors: never paint into them, however thin the outline is
   for (let y = 0; y < h; y++) {
     let p = (y + y0) * SIZE + x0, q = y * w * 4 + 3;
-    for (let x = 0; x < w; x++, p++, q += 4) if (L[p] === id) d[q] = 255;
+    for (let x = 0; x < w; x++, p++, q += 4) { const l = L[p]; if (l === id) d[q] = 255; else if (l > 0) o[q] = 255; }
   }
   rc.putImageData(im, 0, 0);
   const m = canvas(w, h), mc = m.getContext('2d');
   for (let dy = -DILATE; dy <= DILATE; dy += DILATE) for (let dx = -DILATE; dx <= DILATE; dx += DILATE) mc.drawImage(raw, dx, dy);
+  rc.putImageData(other, 0, 0); mc.globalCompositeOperation = 'destination-out'; mc.drawImage(raw, 0, 0);
+  raw.width = 0;
   const mask = { canvas: m, x: x0, y: y0, w, h };
   if (state.maskCache.size > 8) state.maskCache.delete(state.maskCache.keys().next().value);
   state.maskCache.set(id, mask);
@@ -262,14 +288,18 @@ function pushUndo(x, y, w, h, fromCtx = pctx) {
   const img = fromCtx.getImageData(x, y, w, h);
   state.undo.push({ x, y, img });
   state.undoBytes += img.data.length;
-  while (state.undo.length > MAX_UNDO || state.undoBytes > MAX_UNDO_BYTES) state.undoBytes -= state.undo.shift().img.data.length;
+  while (state.undo.length > MAX_UNDO || state.undoBytes > MAX_UNDO_BYTES) { const old = state.undo.shift(); state.undoBytes -= old.img ? old.img.data.length : 0; }
   updateUndoBtn();
 }
+// stickers: how they were before a change, so undo can put them back
+function pushStickerUndo(before) { state.undo.push({ stickers: before }); if (state.undo.length > MAX_UNDO) { const old = state.undo.shift(); state.undoBytes -= old.img ? old.img.data.length : 0; } updateUndoBtn(); }
 function undo() {
+  if (finishFill) finishFill();    // or the rest of the fill would be painted after the undo
+  if (stroke.active) endStroke();
   const u = state.undo.pop();
   if (!u) return;
-  state.undoBytes -= u.img.data.length;
-  pctx.putImageData(u.img, u.x, u.y);
+  if (u.img) { state.undoBytes -= u.img.data.length; pctx.putImageData(u.img, u.x, u.y); }
+  if (u.stickers) { state.stickers = JSON.parse(u.stickers); renderStickers(); saveStickers(); }
   updateUndoBtn(); scheduleSave(); pop(330);
 }
 function updateUndoBtn() { $('#undoBtn').classList.toggle('off', !state.undo.length); }
@@ -435,7 +465,9 @@ function strokeSeg(a, b) {
 function endStroke() {
   if (!stroke.active) return;
   stroke.active = false;
-  const b = stroke.box;
+  const b = stroke.box, id = stroke.pointer;
+  stroke.pointer = null;
+  if (id != null && board.hasPointerCapture(id)) board.releasePointerCapture(id);
   pushUndo(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0, bctx);
   scheduleSave();
 }
@@ -447,13 +479,15 @@ function toCanvas(e) {
   return { x: (e.clientX - r.left) * SIZE / r.width, y: (e.clientY - r.top) * SIZE / r.height };
 }
 board.addEventListener('pointerdown', e => {
-  if (stroke.active || !state.labels) return;   // ignore a second finger / palm
+  if (stopDance) { stopDance(); return; }
+  if (stroke.active || !state.ready) return;   // ignore a second finger / palm, and taps before the picture is there
   e.preventDefault();
   const p = toCanvas(e);
   if (game.kind === 'number') { numberDown(p, e.pointerId); return; }
   if (game.kind === 'dots') { dotsDown(p, e.pointerId); return; }
   if (game.kind === 'scratch') { scratchDown(p, e.pointerId); return; }
-  if (game.kind === 'puzzle') return;
+  if (game.kind === 'find') { findDown(p); return; }
+  if (game.kind) return;
   if (state.tool === 'fill') { fillAt(p.x, p.y); return; }
   if (finishFill) finishFill();
   board.setPointerCapture(e.pointerId);
@@ -472,7 +506,7 @@ board.addEventListener('pointermove', e => {
 });
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => board.addEventListener(t, e => {
   if (e.pointerId === game.pointer) { game.pointer = null; game.trail = null; if (game.kind === 'scratch') scratchCheck(true); }
-  if (e.pointerId === stroke.pointer) {
+  if (stroke.active && e.pointerId === stroke.pointer) {
     endStroke();
     if (game.kind === 'number') { numberCheck(true); game.painting = null; }
   }
@@ -500,48 +534,65 @@ function buildToolbar() {
   buildPalette(COLORS);
   $('#undoBtn').onclick = undo;
   $('#linesBtn').onclick = () => { state.stayInLines = !state.stayInLines; refreshToolbar(); };
-  $('#backBtn').onclick = () => { if (finishFill) finishFill(); stopGame(); flushSave(); openPack(currentPack); };
+  $('#backBtn').onclick = () => {
+    if (finishFill) finishFill();
+    if (stroke.active) endStroke();
+    stopGame(); flushSave(); opening++; state.ready = false;
+    if (currentPack) openPack(currentPack, true); else { renderHome(); show('home'); }
+  };
+  $('#danceBtn').onclick = startDance;
   buildStickerTray();
-  buildPieces();
   $('#trashBtn').onclick = () => $('#confirm').classList.add('show');
   $('#confirmNo').onclick = () => $('#confirm').classList.remove('show');
   $('#confirmYes').onclick = () => {
     $('#confirm').classList.remove('show');
+    if (!state.ready) return;
+    if (finishFill) finishFill();
+    if (game.kind === 'monster') { removeMonster(); return; }
+    const before = stickerText();
     state.stickers = []; renderStickers(); saveStickers();
     if (GAMES.includes(mode)) { pctx.clearRect(0, 0, SIZE, SIZE); scheduleSave(); flushSave(); db.del('paint', `${saveKey(state.pic.id)}:done`); stopGame(); startGame(); pop(250); return; }
     pushUndo(0, 0, SIZE, SIZE);
+    state.undo[state.undo.length - 1].stickers = before;
     pctx.clearRect(0, 0, SIZE, SIZE);
     scheduleSave(); pop(250);
+    if (state.pic.monster) { state.undo = []; state.undoBytes = 0; updateUndoBtn(); flushSave(); startBuilder(); }   // back to choosing parts
   };
   setupHoldToSave();
   refreshToolbar();
 }
-// Fill the color bar. With numbered=true each swatch shows its number (color by number).
+// Fill the color bar. numbered: what each swatch shows in color by number (a number, a sum's answer or a word).
 function buildPalette(list, numbered = false) {
   const colors = $('#colors'); colors.innerHTML = '';
-  colors.classList.toggle('numbered', numbered);
+  colors.className = 'bar colors' + (numbered ? ' numbered' : '');
   colors.style.setProperty('--n', list.length);
   list.forEach((c, i) => {
-    const b = el('button', 'swatch' + (c === 'rainbow' ? ' rainbow' : '') + (c === '#ffffff' ? ' white' : ''), numbered ? `<b>${i + 1}</b>` : '');
+    const b = el('button', 'swatch' + (c === 'rainbow' ? ' rainbow' : '') + (c === '#ffffff' ? ' white' : ''), numbered ? `<b${String(numbered[i]).length > 2 ? ' class="word"' : ''}>${numbered[i]}</b>` : '');
     if (c !== 'rainbow') b.style.background = c;
-    b.dataset.color = c; b.setAttribute('aria-label', numbered ? `color ${i + 1}` : c);
+    if (numbered && lightness(c) > 165) b.classList.add('light');
+    b.dataset.color = c; b.setAttribute('aria-label', numbered ? `color ${numbered[i]}` : c);
     b.onclick = () => {
       state.color = c; if (state.tool === 'eraser') state.tool = 'marker';
       refreshToolbar(); pop(600);
-      if (game.kind === 'number') drawNumbers();
+      if (game.kind === 'number') { drawNumbers(); if (level.number === 2) say(numbered[i]); }
     };
     colors.append(b);
   });
 }
-// Which controls the drawing screen shows: 'color' (everything), 'number' (numbered colors only), 'none'.
+// Which controls the drawing screen shows: 'color' (everything), a game with levels (its level buttons), 'none'.
 function setControls(kind) {
+  const levels = LEVEL_BUTTONS[kind];
   $('#tools').hidden = kind !== 'color';
-  $('#pieces').hidden = kind !== 'puzzle';
-  $('#stickerBtn').hidden = kind === 'puzzle';
-  $('#colors').hidden = kind === 'none' || kind === 'puzzle';
+  $('#levels').hidden = !levels && kind !== 'monster';
+  $('#stickerBtn').hidden = ['puzzle', 'find', 'monster'].includes(kind);
+  $('#danceBtn').hidden = kind !== 'color';
+  $('#saveBtn').hidden = kind === 'monster';
+  $('#trashBtn').hidden = kind === 'find' || kind === 'puzzle';
+  $('#colors').hidden = !['color', 'number', 'find', 'monster'].includes(kind);
   $('#undoBtn').hidden = kind !== 'color';
   $('#linesBtn').hidden = kind !== 'color';
-  if (kind === 'color' && $('#colors').classList.contains('numbered')) buildPalette(COLORS);
+  if (kind === 'color' && $('#colors').className !== 'bar colors') { buildPalette(COLORS); if (!COLORS.includes(state.color)) state.color = COLORS[0]; }
+  if (levels) buildLevels(kind);
   refreshToolbar(); layoutBoard();
 }
 function refreshToolbar() {
@@ -552,20 +603,24 @@ function refreshToolbar() {
 }
 
 // Saving to Photos opens a system sheet, so it needs a 1-second press-and-hold (a light grown-up gate).
+// The picture is made while the finger is down and handed over when it lifts: Safari only opens the
+// share sheet from a finished touch.
 function setupHoldToSave() {
   const btn = $('#saveBtn');
-  let t0 = 0, raf = 0;
-  const reset = () => { cancelAnimationFrame(raf); t0 = 0; btn.style.setProperty('--p', 0); };
+  let t0 = 0, raf = 0, file = null;
+  const reset = () => { cancelAnimationFrame(raf); t0 = 0; file = null; btn.style.setProperty('--p', 0); };
   btn.addEventListener('pointerdown', e => {
-    e.preventDefault(); t0 = performance.now();
+    e.preventDefault(); if (!state.ready) return;
+    reset(); t0 = performance.now();
     const tick = now => {
       const k = (now - t0) / 1000;
       btn.style.setProperty('--p', Math.min(1, k));
-      if (k >= 1) { reset(); exportPicture(); } else raf = requestAnimationFrame(tick);
+      if (k >= 1) { file = pictureFile(); pop(880); } else raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
   });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => btn.addEventListener(t, reset));
+  btn.addEventListener('pointerup', () => { const f = file; reset(); if (f) sharePicture(f); });
+  ['pointerleave', 'pointercancel'].forEach(t => btn.addEventListener(t, reset));
 }
 
 function composite(size = SIZE) {
@@ -580,47 +635,61 @@ function composite(size = SIZE) {
   }
   return c;
 }
-async function exportPicture() {
-  const blob = await new Promise(r => composite().toBlob(r, 'image/png'));
-  const file = new File([blob], `${state.pic.id}.png`, { type: 'image/png' });
+async function pictureFile() {
+  const name = `${state.pic.id}.png`, c = composite(), blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  c.width = 0;
+  return new File([blob], name, { type: 'image/png' });
+}
+async function sharePicture(made) {
+  const file = await made;
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file] }); return; }
   } catch (e) { if (e.name === 'AbortError') return; }
-  const a = el('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
+  const a = el('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 // ---------- autosave ----------
+const saving = new Map();
 function scheduleSave() { clearTimeout(state.saveTimer); state.saveTimer = setTimeout(flushSave, 800); }
 function flushSave() {
   if (!state.saveTimer || !state.pic) return;
   clearTimeout(state.saveTimer); state.saveTimer = 0;
   const id = saveKey(state.pic.id);
-  paint.toBlob(b => b && db.put('paint', id, b), 'image/png');
+  // the picture is stored a moment later; whoever opens it before that waits for it (see openPicture)
+  const job = new Promise(r => paint.toBlob(r, 'image/png')).then(b => b && db.put('paint', id, b)).then(() => { if (saving.get(id) === job) saving.delete(id); });
+  saving.set(id, job);
   db.put('thumbs', id, composite(320).toDataURL('image/jpeg', 0.8));
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (stopDance) stopDance(); flushSave(); } });
+window.addEventListener('pagehide', flushSave);
 
 // ---------- open a picture ----------
+let opening = 0;     // goes up with every picture, so work for a picture that was left behind stops
 async function openPicture(pic) {
-  state.pic = pic; state.undo = []; state.undoBytes = 0; state.labels = null; updateUndoBtn();
+  const me = ++opening, still = () => me === opening;
   if (finishFill) finishFill();
+  flushSave();                       // whatever was still waiting belongs to the last picture
+  state.pic = pic; state.undo = []; state.undoBytes = 0; state.ready = false; updateUndoBtn();
   pctx.clearRect(0, 0, SIZE, SIZE); lctx.clearRect(0, 0, SIZE, SIZE);
   state.stickers = []; renderStickers();
   show('draw');
   stopGame();
   setControls(GAMES.includes(mode) ? 'none' : 'color');
-  await loadLineArt(pic);
-  const saved = await db.get('paint', saveKey(pic.id));
-  if (saved && state.pic === pic) {
-    try { const bmp = await createImageBitmap(saved); pctx.drawImage(bmp, 0, 0, SIZE, SIZE); } catch (e) {}
-  }
-  const st = await db.get('paint', `${saveKey(pic.id)}:stickers`);
-  if (state.pic !== pic) return;
+  try { await loadLineArt(pic, still); } catch (e) { console.warn('picture', pic.id, e); if (still()) $('#backBtn').click(); return; }
+  if (!still()) return;
+  const key = saveKey(pic.id);
+  await saving.get(key);
+  const saved = await db.get('paint', key), st = await db.get('paint', `${key}:stickers`);
+  let bmp = null;
+  if (saved) try { bmp = await createImageBitmap(saved); } catch (e) { console.warn('saved picture', e); }
+  if (!still()) return;
+  if (bmp) { pctx.drawImage(bmp, 0, 0, SIZE, SIZE); bmp.close(); }
   try { state.stickers = st ? JSON.parse(st) : []; } catch (e) { state.stickers = []; }
   renderStickers();
   if (mode === 'mirror') drawMirrorGuide();
   if (GAMES.includes(mode)) await startGame();
+  if (still()) state.ready = true;
 }
 
 // Keep the board square and as large as the stage allows.
@@ -634,7 +703,8 @@ new ResizeObserver(layoutBoard).observe($('#stage'));
 
 
 // ---------- games: color by number and connect the dots ----------
-const game = { kind: null, pointer: null, raf: 0 };
+const game = { kind: null, pointer: null, raf: 0, run: 0 };   // run: goes up when a game stops, so late timers know
+let stopDance = null;
 const U = SIZE / 1000;                         // art units -> canvas pixels
 const cssK = () => SIZE / (board.clientWidth || SIZE);   // canvas pixels per CSS pixel
 const BLANK = '#ffffff';
@@ -646,32 +716,35 @@ function startGame() {
   if (mode === 'dots') return startDots();
   if (mode === 'scratch') return startScratch();
   if (mode === 'puzzle') return startPuzzle();
+  if (mode === 'find') return startFind();
 }
 
 // Leave whatever game is running and put the board back to normal.
 function stopGame() {
-  cancelAnimationFrame(game.raf);
+  cancelAnimationFrame(game.raf); game.run++;
+  if (stopDance) stopDance();
   game.kind = null; game.pointer = null; game.painting = null;
   fctx.clearRect(0, 0, SIZE, SIZE); fx.style.opacity = 1;
-  cover.style.display = 'none'; cover.style.opacity = 1;
+  hideCover();
   $('#puzzle').innerHTML = '';
   paint.style.opacity = 1; lines.style.opacity = 1;
 }
 
-// Distance (in pixels) from each non-outline pixel to the nearest outline or edge (3-4 chamfer).
-function distanceMap() {
-  const N = SIZE * SIZE, L = state.labels, d = new Float32Array(N);
+// Distance (in pixels) from each non-outline pixel to the nearest outline or edge.
+// wide > 1 finds room for something wider than it is high (a sum or a word).
+function distanceMap(wide = 1) {
+  const N = SIZE * SIZE, L = state.labels, d = new Float32Array(N), h = 1 / wide, g = Math.hypot(1, h);
   for (let i = 0; i < N; i++) d[i] = L[i] > 0 ? 1e9 : 0;
   for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
     const i = y * SIZE + x; if (!d[i]) continue;
     let v = d[i];
     if (x === 0 || y === 0 || x === SIZE - 1 || y === SIZE - 1) v = 1;
-    else v = Math.min(v, d[i - 1] + 1, d[i - SIZE] + 1, d[i - SIZE - 1] + 1.4, d[i - SIZE + 1] + 1.4);
+    else v = Math.min(v, d[i - 1] + h, d[i - SIZE] + 1, d[i - SIZE - 1] + g, d[i - SIZE + 1] + g);
     d[i] = v;
   }
   for (let y = SIZE - 2; y > 0; y--) for (let x = SIZE - 2; x > 0; x--) {
     const i = y * SIZE + x; if (!d[i]) continue;
-    d[i] = Math.min(d[i], d[i + 1] + 1, d[i + SIZE] + 1, d[i + SIZE + 1] + 1.4, d[i + SIZE - 1] + 1.4);
+    d[i] = Math.min(d[i], d[i + 1] + h, d[i + SIZE] + 1, d[i + SIZE + 1] + g, d[i + SIZE - 1] + g);
   }
   return d;
 }
@@ -692,11 +765,72 @@ function numberTargets() {
   }
   return targets;
 }
+// Spaces that touch the border: the background.
+function edgeRegions() {
+  const L = state.labels, ids = new Set(), last = SIZE - 1;
+  for (let i = 0; i < SIZE; i++) for (const p of [i, last * SIZE + i, i * SIZE, i * SIZE + last]) if (L[p] > 0) ids.add(L[p]);
+  return ids;
+}
+// The finished picture: every space in its color, with a soft background where the picture has a white one.
+function colorIn() {
+  const targets = numberTargets(), bg = (EXTRAS[state.pic.id] || {}).bg;
+  if (bg) for (const id of edgeRegions()) if ((targets.get(id) || BLANK) === BLANK) targets.set(id, bg);
+  for (const [id, c] of targets) if (c !== BLANK) paintRegion(id, c);
+}
+
+// ----- how hard: buttons beside the picture, remembered for each game -----
+const level = {};
+for (const k of ['number', 'dots', 'find']) { try { level[k] = +localStorage.getItem(`colorfun-level-${k}`) || 0; } catch (e) { level[k] = 0; } }
+const LEVEL_BUTTONS = {
+  number: { show: ['1 2 3', '2+3', 'the'], names: ['numbers', 'sums', 'words'] },
+  dots: { show: ['1 2 3', '2 4 6', '5 10', '10 20'], names: ['count by 1', 'count by 2', 'count by 5', 'count by 10'] },
+  find: { show: FIND_LEVELS.map((l, i) => `🔍<sup>${'●'.repeat(i + 1)}</sup>`), names: ['easy', 'harder', 'hardest'] },
+  puzzle: { show: [4, 6, 9].map(n => `<i style="grid-template-columns:repeat(${n === 4 ? 2 : 3},1fr)">${'<b></b>'.repeat(n)}</i>`), names: ['4 pieces', '6 pieces', '9 pieces'] },
+};
+function buildLevels(kind) {
+  const bar = $('#levels'), { show, names } = LEVEL_BUTTONS[kind], now = kind === 'puzzle' ? [4, 6, 9].indexOf(pieceCount) : level[kind];
+  bar.innerHTML = ''; bar.className = `bar levels ${kind}`;
+  show.forEach((html, i) => {
+    const b = el('button', 'tool level' + (kind === 'puzzle' ? ' piececount' : '') + (i === now ? ' sel' : ''), html);
+    b.setAttribute('aria-label', names[i]);
+    b.onclick = () => {
+      if (!state.ready) return;
+      pop(700);
+      if (kind === 'puzzle') { pieceCount = [4, 6, 9][i]; store('colorfun-pieces', pieceCount); shufflePuzzle(); }
+      else { level[kind] = i; store(`colorfun-level-${kind}`, i); if (finishFill) finishFill(); game.run++; startGame(); }
+      buildLevels(kind);
+    };
+    bar.append(b);
+  });
+}
+const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+
+// The first words children learn to read by sight. No color or number words: those would give it away.
+const WORDS = ['the', 'and', 'see', 'you', 'can', 'we', 'like', 'look', 'my', 'go', 'is', 'said', 'big', 'play', 'here', 'come', 'to', 'up', 'me', 'run', 'jump', 'not', 'help', 'was', 'she', 'he', 'they', 'have', 'with', 'this'];
+function say(word) {
+  try {
+    // only voices that live on the device: nothing is sent anywhere
+    const voices = speechSynthesis.getVoices().filter(v => v.localService && v.lang.startsWith('en'));
+    if (!voices.length) return;
+    const u = new SpeechSynthesisUtterance(word); u.voice = voices.find(v => v.default) || voices[0]; u.lang = u.voice.lang; u.rate = 0.8;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch (e) {}
+}
+const shuffled = a => a.map(v => [Math.random(), v]).sort((p, q) => p[0] - q[0]).map(p => p[1]);
+// What the color buttons show, and what a space of that color shows.
+function numberLabels(n) {
+  if (level.number === 1) {
+    const totals = shuffled(Array.from({ length: Math.max(8, n) }, (_, i) => i + 3)).slice(0, n).sort((a, b) => a - b);
+    return { keys: totals, on: i => { const a = 1 + Math.floor(Math.random() * (totals[i] - 1)); return `${a}+${totals[i] - a}`; } };
+  }
+  if (level.number === 2) { const w = shuffled(WORDS).slice(0, n); return { keys: w, on: i => w[i] }; }
+  return { keys: Array.from({ length: n }, (_, i) => i + 1), on: i => String(i + 1) };
+}
 
 async function startNumbers() {
   game.kind = 'number';
-  const targets = numberTargets();
-  const dist = distanceMap();
+  const targets = numberTargets(), wide = level.number ? 1.8 : 1;
+  const dist = distanceMap(wide);
   // the most inside point of each target region is where its number goes
   const best = new Map([...targets.keys()].map(id => [id, { d: 0, i: 0 }]));
   const L = state.labels;
@@ -712,15 +846,18 @@ async function startNumbers() {
   game.items = [];
   for (const [id, color] of targets) {
     const b = best.get(id), x = b.i % SIZE, y = (b.i / SIZE) | 0;
-    const item = { id, color, x, y, room: b.d, n: palette.indexOf(color) + 1, done: color === BLANK };
+    const item = { id, color, x, y, room: b.d, done: color === BLANK };
     if (!item.done && (got.get(id) || 0) >= NUM_DONE * tot.get(id)) item.done = true;
     game.items.push(item);
   }
   // regions too small to hold a readable number are colored for the child
-  const minRoom = 12 * cssK();
+  const left = game.items.filter(it => !it.done).sort((a, b) => b.room - a.room);
+  const minRoom = Math.min(12 * cssK(), left.length ? left[Math.min(left.length, 5) - 1].room : 0);
   for (const it of game.items) if (!it.done && it.room < minRoom) { paintRegion(it.id, it.color); it.done = true; }
   game.palette = palette;
-  buildPalette(palette, true);
+  const labels = numberLabels(palette.length);
+  for (const it of game.items) if (!it.done) it.text = labels.on(palette.indexOf(it.color));
+  buildPalette(palette, labels.keys);
   state.color = palette.find(c => game.items.some(it => !it.done && it.color === c)) || palette[0];
   setControls('number');
   drawNumbers();
@@ -737,11 +874,12 @@ function paintRegion(id, color) {
 
 function drawNumbers() {
   if (game.kind !== 'number') return;
+  document.querySelectorAll('.numbered .swatch').forEach(b => b.classList.toggle('finished', !game.items.some(it => !it.done && it.color === b.dataset.color)));
   fctx.clearRect(0, 0, SIZE, SIZE);
   const k = cssK();
-  // faint tint shows where the selected color goes
+  // faint tint shows where the selected color goes (not with sums and words: working it out is the game)
   for (const it of game.items) {
-    if (it.done || it.color !== state.color) continue;
+    if (level.number || it.done || it.color !== state.color) continue;
     const m = regionMask(it.id);
     const layer = canvas(m.w, m.h), c = layer.getContext('2d');
     c.drawImage(m.canvas, 0, 0); c.globalCompositeOperation = 'source-in';
@@ -751,12 +889,13 @@ function drawNumbers() {
   fctx.textAlign = 'center'; fctx.textBaseline = 'middle';
   for (const it of game.items) {
     if (it.done) continue;
-    const r = Math.min(it.room * 0.8, 22 * k), sel = it.color === state.color;
-    fctx.beginPath(); fctx.arc(it.x, it.y, r, 0, Math.PI * 2);
+    const r = Math.min(it.room * 0.8, 22 * k), sel = !!level.number || it.color === state.color, half = level.number ? r * 1.7 : r;
+    fctx.beginPath(); fctx.moveTo(it.x - half + r, it.y - r); fctx.arcTo(it.x + half, it.y - r, it.x + half, it.y, r); fctx.arcTo(it.x + half, it.y + r, it.x, it.y + r, r);
+    fctx.arcTo(it.x - half, it.y + r, it.x - half, it.y, r); fctx.arcTo(it.x - half, it.y - r, it.x, it.y - r, r); fctx.closePath();
     fctx.fillStyle = sel ? '#fff' : 'rgba(255,255,255,.85)'; fctx.fill();
-    fctx.lineWidth = Math.max(2, r * 0.14); fctx.strokeStyle = it.color; fctx.stroke();
+    fctx.lineWidth = Math.max(2, r * 0.14); fctx.strokeStyle = level.number ? '#888' : it.color; fctx.stroke();
     fctx.fillStyle = '#333'; fctx.font = `800 ${Math.round(r * 1.15)}px ui-rounded, system-ui, sans-serif`;
-    fctx.fillText(it.n, it.x, it.y + r * 0.05);
+    fctx.fillText(it.text, it.x, it.y + r * 0.05, half * 1.75);
   }
 }
 
@@ -771,9 +910,10 @@ function numberDown(p, pointerId) {
     pop(200);
     return;
   }
+  const space = state.regions[id];      // a bigger brush for a big space, so it does not get boring
   game.painting = it; game.checked = performance.now();
   board.setPointerCapture(pointerId);
-  beginStroke(p.x, p.y, pointerId, { tool: 'marker', width: NUM_BRUSH, clip: regionMask(id) });
+  beginStroke(p.x, p.y, pointerId, { tool: 'marker', width: clamp(Math.sqrt(space.count) * 0.17, NUM_BRUSH, 170), clip: regionMask(id) });
 }
 // Share of a space that has paint on it.
 function coverage(id) {
@@ -816,17 +956,21 @@ function numberDone(it, p) {
 async function startDots() {
   game.kind = 'dots';
   game.dots = ((EXTRAS[state.pic.id] || {}).dots || []).map(([x, y]) => ({ x: x * U, y: y * U }));
-  const done = await db.get('paint', `${saveKey(state.pic.id)}:done`);
+  const run = game.run, done = await db.get('paint', `${saveKey(state.pic.id)}:done`);
+  if (run !== game.run) return;
   if (done) return finishDots(false);
-  game.next = 1; game.pointer = null; game.trail = null;
+  cancelAnimationFrame(game.raf);
+  game.next = 1; game.pointer = null; game.trail = null; game.moved = performance.now();
   lines.style.opacity = 0.12;
-  setControls('none');
+  setControls('dots');
   const loop = t => { drawDots(t); game.raf = requestAnimationFrame(loop); };
   game.raf = requestAnimationFrame(loop);
 }
 
 function drawDots(t = 0) {
-  const k = cssK(), d = game.dots;
+  const k = cssK(), d = game.dots, step = [1, 2, 5, 10][level.dots];
+  // only the easy level points at the next dot right away; the others wait until the child is stuck
+  const hint = !level.dots || game.next === 1 || t - game.moved > 7000;
   fctx.clearRect(0, 0, SIZE, SIZE);
   fctx.lineCap = 'round'; fctx.lineJoin = 'round';
   fctx.strokeStyle = '#222'; fctx.lineWidth = 5 * k;
@@ -841,7 +985,7 @@ function drawDots(t = 0) {
   }
   fctx.textAlign = 'center'; fctx.textBaseline = 'middle';
   d.forEach((p, i) => {
-    const isNext = i === game.next;
+    const isNext = i === game.next && hint;
     const r = (isNext ? 11 + Math.sin(t / 180) * 2.5 : 8) * k;
     if (isNext) { fctx.beginPath(); fctx.arc(p.x, p.y, r * 1.9, 0, Math.PI * 2); fctx.fillStyle = 'rgba(124,77,255,.18)'; fctx.fill(); }
     fctx.beginPath(); fctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -850,7 +994,7 @@ function drawDots(t = 0) {
     fctx.font = `800 ${Math.round(15 * k)}px ui-rounded, system-ui, sans-serif`;
     fctx.lineWidth = 4 * k; fctx.strokeStyle = '#fff';
     const lx = p.x + 17 * k, ly = p.y - 15 * k;
-    fctx.strokeText(i + 1, lx, ly); fctx.fillStyle = '#222'; fctx.fillText(i + 1, lx, ly);
+    fctx.strokeText((i + 1) * step, lx, ly); fctx.fillStyle = '#222'; fctx.fillText((i + 1) * step, lx, ly);
   });
 }
 
@@ -858,9 +1002,9 @@ function dotsHit(p) {
   if (game.next >= game.dots.length) return false;
   const q = game.dots[game.next], k = cssK();
   if (Math.hypot(p.x - q.x, p.y - q.y) > 30 * k) return false;
-  game.next++;
+  game.next++; game.moved = performance.now();
   pop(400 + game.next * 30);
-  if (game.next >= game.dots.length) { game.next = game.dots.length + 1; setTimeout(() => finishDots(true), 250); }
+  if (game.next >= game.dots.length) { game.next = game.dots.length + 1; const run = game.run; setTimeout(() => { if (run === game.run) finishDots(true); }, 250); }
   return true;
 }
 function dotsDown(p, pointerId) {
@@ -876,6 +1020,7 @@ function dotsMove(p) {
 }
 
 async function finishDots(animate) {
+  const run = game.run;
   game.trail = null;
   db.put('paint', `${saveKey(state.pic.id)}:done`, true);
   cancelAnimationFrame(game.raf);
@@ -886,11 +1031,13 @@ async function finishDots(animate) {
     await new Promise(res => {
       const step = now => {
         const k = Math.min(1, (now - t0) / 700);
+        if (run !== game.run) { res(); return; }
         lines.style.opacity = 0.12 + 0.88 * k; fx.style.opacity = 1 - k;
         k < 1 ? requestAnimationFrame(step) : res();
       };
       requestAnimationFrame(step);
     });
+    if (run !== game.run) return;
     fctx.clearRect(0, 0, SIZE, SIZE); fx.style.opacity = 1;
     celebrate();
   } else { fctx.clearRect(0, 0, SIZE, SIZE); lines.style.opacity = 1; }
@@ -904,15 +1051,19 @@ async function finishDots(animate) {
 const SCRATCH_DONE = 0.72;
 async function startScratch() {
   game.kind = 'scratch';
-  if (await db.get('paint', `${saveKey(state.pic.id)}:done`)) { endScratch(); return; }
+  const run = game.run, done = await db.get('paint', `${saveKey(state.pic.id)}:done`);
+  if (run !== game.run) return;
+  if (done) { endScratch(); return; }
   pctx.clearRect(0, 0, SIZE, SIZE);
-  for (const [id, c] of numberTargets()) if (c !== BLANK) paintRegion(id, c);
+  colorIn();
   drawCover();
   cover.style.display = 'block'; cover.style.opacity = 1;
   game.pointer = null; game.last = null; game.checked = 0;
   setControls('none');
 }
+function hideCover() { cover.style.display = 'none'; cover.style.opacity = 1; cover.width = cover.height = 1; }
 function drawCover() {
+  cover.width = cover.height = SIZE;
   cctx.globalCompositeOperation = 'source-over';
   const g = cctx.createLinearGradient(0, 0, SIZE, SIZE);
   g.addColorStop(0, '#2b1055'); g.addColorStop(1, '#1a2a6c');
@@ -955,8 +1106,9 @@ function scratchCheck(force) {
 }
 function finishScratch() {
   game.kind = 'revealing'; game.pointer = null;
-  const t0 = performance.now();
+  const run = game.run, t0 = performance.now();
   const step = now => {
+    if (run !== game.run) return;
     const k = Math.min(1, (now - t0) / 700);
     cover.style.opacity = 1 - k;
     if (k < 1) { requestAnimationFrame(step); return; }
@@ -967,7 +1119,7 @@ function finishScratch() {
 }
 // after the reveal it is a normal coloring page
 function endScratch() {
-  cover.style.display = 'none'; cover.style.opacity = 1;
+  hideCover();
   game.kind = null; state.tool = 'fill';
   setControls('color');
 }
@@ -977,34 +1129,19 @@ const LAYOUTS = { 4: [2, 2], 6: [3, 2], 9: [3, 3] };
 let pieceCount = 6;
 try { pieceCount = +localStorage.getItem('colorfun-pieces') || 6; } catch (e) {}
 if (!LAYOUTS[pieceCount]) pieceCount = 6;
-function buildPieces() {
-  const bar = $('#pieces');
-  for (const n of [4, 6, 9]) {
-    const [c, r] = LAYOUTS[n];
-    const b = el('button', 'tool piececount', `<i style="grid-template-columns:repeat(${c},1fr)">${'<b></b>'.repeat(n)}</i>`);
-    b.dataset.n = n; b.setAttribute('aria-label', `${n} pieces`);
-    b.onclick = () => {
-      pieceCount = n; try { localStorage.setItem('colorfun-pieces', n); } catch (e) {}
-      pop(700); refreshPieces(); if (game.kind === 'puzzle') shufflePuzzle();
-    };
-    bar.append(b);
-  }
-  refreshPieces();
-}
-function refreshPieces() { document.querySelectorAll('.piececount').forEach(b => b.classList.toggle('sel', +b.dataset.n === pieceCount)); }
-
 // The puzzle uses the child's own coloring of the picture if there is one, otherwise a colored-in version.
 async function startPuzzle() {
   game.kind = 'puzzle';
-  const pic = state.pic, own = await db.get('paint', pic.id);
-  if (state.pic !== pic) return;
+  const pic = state.pic, run = game.run;
+  await saving.get(pic.id);
+  const own = await db.get('paint', pic.id), ownStickers = await db.get('paint', `${pic.id}:stickers`);
+  if (run !== game.run) return;
   pctx.clearRect(0, 0, SIZE, SIZE);
   let drawn = false;
-  if (own) { try { pctx.drawImage(await createImageBitmap(own), 0, 0, SIZE, SIZE); drawn = true; } catch (e) {} }
-  if (!drawn) for (const [id, c] of numberTargets()) if (c !== BLANK) paintRegion(id, c);
-  const ownStickers = await db.get('paint', `${pic.id}:stickers`);
+  if (own) { try { const bmp = await createImageBitmap(own); if (run !== game.run) return; pctx.drawImage(bmp, 0, 0, SIZE, SIZE); bmp.close(); drawn = true; } catch (e) {} }
+  if (!drawn) colorIn();
   try { state.stickers = ownStickers ? JSON.parse(ownStickers) : []; } catch (e) { state.stickers = []; }
-  game.url = composite(1024).toDataURL('image/jpeg', 0.9);
+  const whole = composite(1024); game.url = whole.toDataURL('image/jpeg', 0.9); whole.width = 0;
   state.stickers = []; renderStickers();
   setControls('puzzle');
   shufflePuzzle();
@@ -1054,7 +1191,7 @@ function dragPiece(pz) {
     if (Math.hypot(pz.x - pz.tx, pz.y - pz.ty) < 0.35 * Math.min(pz.w, pz.h)) {
       pz.x = pz.tx; pz.y = pz.ty; pz.placed = true; placePiece(pz);
       pz.el.classList.add('placed'); pz.el.style.zIndex = 1; pop(880);
-      if (game.pieces.every(q => q.placed)) setTimeout(finishPuzzle, 350);
+      if (game.pieces.every(q => q.placed)) { const run = game.run; setTimeout(() => { if (run === game.run) finishPuzzle(); }, 350); }
     }
   };
   ['pointerup', 'pointercancel'].forEach(t => pz.el.addEventListener(t, drop));
@@ -1064,6 +1201,148 @@ function finishPuzzle() {
   paint.style.opacity = 1; lines.style.opacity = 1;
   $('#puzzle').innerHTML = '';
   celebrate();
+}
+
+// ----- look and find: things hide in the picture, painted almost like the place they hide in -----
+async function startFind() {
+  game.kind = 'find';
+  const pic = state.pic, run = game.run;
+  await saving.get(pic.id);
+  const own = await db.get('paint', pic.id);          // the child's own coloring, if there is one
+  let bmp = null;
+  if (own) try { bmp = await createImageBitmap(own); } catch (e) {}
+  if (run !== game.run) return;
+  pctx.clearRect(0, 0, SIZE, SIZE);
+  colorIn();
+  if (bmp) { pctx.drawImage(bmp, 0, 0, SIZE, SIZE); bmp.close(); }
+  const data = pctx.getImageData(0, 0, SIZE, SIZE).data;
+  game.spots = hide({
+    dist: distanceMap(), labels: state.labels, edge: edgeRegions(), size: SIZE, level: level.find,
+    colorAt: (x, y) => { const j = (y * SIZE + x) * 4, a = data[j + 3] / 255; return [0, 1, 2].map(q => data[j + q] * a + 255 * (1 - a)); },
+  });
+  game.hint = null;
+  setControls('find'); buildFindBar(); drawFind();
+}
+function buildFindBar() {
+  const bar = $('#colors'), wanted = game.spots.filter(s => s.wanted); bar.innerHTML = ''; bar.className = 'bar colors finding';
+  bar.style.setProperty('--n', wanted.length > 6 ? Math.ceil(wanted.length / 2) : wanted.length);
+  for (const s of wanted) {
+    const b = el('button', 'thing' + (s.found ? ' found' : ''), thingSvg(s.name)); b.setAttribute('aria-label', s.name);
+    b.onclick = () => { if (!s.found) showHint(s); };     // stuck? tap what you are looking for
+    s.button = b; bar.append(b);
+  }
+}
+function drawFind() {
+  fctx.clearRect(0, 0, SIZE, SIZE);
+  for (const s of game.spots) drawThing(fctx, s, U, FIND_LEVELS[level.find].tone);
+  if (game.hint) {
+    fctx.save(); fctx.globalAlpha = game.hint.a; fctx.lineWidth = 12; fctx.setLineDash([30, 22]); fctx.strokeStyle = '#7c4dff';
+    fctx.beginPath(); fctx.arc(game.hint.x, game.hint.y, 190, 0, Math.PI * 2); fctx.stroke(); fctx.restore();
+  }
+}
+function animate(ms, draw) {      // calls draw(0..1) until done, unless the game stops first
+  const run = game.run, t0 = performance.now();
+  const step = now => { if (run !== game.run) return; const k = Math.min(1, (now - t0) / ms); draw(k); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+// a wide circle somewhere around it: near, but the child still has to look
+function showHint(s) {
+  pop(500);
+  const a = rand(0, Math.PI * 2), r = rand(40, 120), at = { x: clamp(s.x + Math.cos(a) * r, 0, SIZE), y: clamp(s.y + Math.sin(a) * r, 0, SIZE), a: 0 };
+  game.hint = at;
+  animate(2600, k => { if (game.hint !== at) return; at.a = Math.min(1, 4 * k, 4 * (1 - k)); if (k === 1) game.hint = null; drawFind(); });
+}
+function findDown(p) {
+  const reach = s => Math.max(s.size * U * 0.62, 26 * cssK());
+  const s = game.spots.filter(q => !q.found).map(q => [Math.hypot(q.x - p.x, q.y - p.y) - reach(q), q]).filter(q => q[0] <= 0).sort((a, b) => a[0] - b[0]).map(q => q[1])[0];
+  if (!s) return;
+  if (!s.wanted) { pop(200); animate(350, k => { s.pop = 1 + 0.25 * Math.sin(k * Math.PI * 3) * (1 - k); drawFind(); }); return; }   // not on the list
+  s.found = true; s.button.classList.add('found'); game.hint = null;
+  const left = game.spots.filter(q => q.wanted && !q.found).length;
+  pop(900 - left * 40);
+  animate(450, k => { s.pop = Math.max(1, 34 / s.size * 2) * (1 + 0.7 * Math.sin(k * Math.PI)); drawFind(); if (k === 1 && !left) celebrate(); });
+}
+
+// ----- monster maker: choose parts, then color the monster like any other picture -----
+const MONSTERS = 'monster-list';
+const loadMonsters = async () => { try { return JSON.parse(await db.get('paint', MONSTERS) || '[]'); } catch (e) { return []; } };
+const saveMonsters = list => db.put('paint', MONSTERS, JSON.stringify(list));
+const monsterPic = m => ({ id: m.id, title: 'Monster', svg: monsterSvg(m.parts), monster: m });
+async function renderMonsters(grid) {
+  const list = await loadMonsters();
+  if (mode !== 'monster') return;
+  grid.innerHTML = '';
+  const add = el('button', 'tile', `<div class="thumb plus">${monsterSvg({ body: 0, eyes: 0, mouth: 0, top: 1, arms: 0, legs: 0, tummy: 1 })}<b>+</b></div>`);
+  add.setAttribute('aria-label', 'New monster'); add.onclick = async () => {
+    if (add.disabled) return; add.disabled = true;
+    const now = await loadMonsters(), m = { id: `monster-${1 + now.reduce((n, q) => Math.max(n, +q.id.slice(8)), 0)}`, parts: randomMonster(), building: true };
+    await saveMonsters([m, ...now]); pop(700);
+    openMonster(m);
+  };
+  grid.append(add);
+  for (const m of list) {
+    const t = el('button', 'tile'), th = el('div', 'thumb', monsterSvg(m.parts));
+    t.setAttribute('aria-label', 'Monster'); t.append(th); t.onclick = () => openMonster(m); grid.append(t);
+    if (!m.building) db.get('thumbs', saveKey(m.id)).then(url => { if (url) th.innerHTML = `<img src="${url}" alt="">`; });
+  }
+}
+async function openMonster(m) {
+  currentPack = null;
+  await openPicture(monsterPic(m));
+  if (m.building && state.pic.monster === m && state.ready) startBuilder();
+}
+const keepMonster = async m => { const list = await loadMonsters(); await saveMonsters(list.map(q => q.id === m.id ? { id: m.id, parts: m.parts, building: m.building } : q)); };
+let partTab = 'body';
+function startBuilder() {
+  const m = state.pic.monster;
+  game.kind = 'monster'; m.building = true; keepMonster(m);
+  setControls('monster'); drawBuilder(); showMonster();
+}
+function drawBuilder() {
+  const m = state.pic.monster, bar = $('#levels'), choices = $('#colors');
+  bar.innerHTML = ''; bar.className = 'bar levels monster';
+  const button = (parent, cls, html, name, fn) => { const b = el('button', cls, html); b.setAttribute('aria-label', name); b.onclick = () => { if (state.ready) fn(); }; parent.append(b); };
+  button(bar, 'tool dice', '🎲', 'surprise', () => { m.parts = randomMonster(); pop(760); changed(); });
+  for (const { key } of PARTS) button(bar, 'tool part' + (key === partTab ? ' sel' : ''), partSvg(key, Math.max(['top', 'tummy'].includes(key) ? 1 : 0, m.parts[key]), m.parts.body), key, () => { partTab = key; pop(600); drawBuilder(); });
+  button(bar, 'tool go', '🎨', 'color it', async () => {
+    m.building = false; await keepMonster(m); pop(880);
+    if (state.pic.monster === m) openPicture(monsterPic(m));
+  });
+  choices.innerHTML = ''; choices.className = 'bar colors choices';
+  for (let i = 0; i < PARTS.find(q => q.key === partTab).n; i++) button(choices, 'thing' + (i === m.parts[partTab] ? ' sel' : ''), partSvg(partTab, i, m.parts.body), `${partTab} ${i + 1}`, () => { m.parts[partTab] = i; pop(500 + i * 60); changed(); });
+  function changed() { keepMonster(m); drawBuilder(); showMonster(true); }
+  layoutBoard();
+}
+// while choosing, the monster is shown as a plain drawing on top of the empty page
+function showMonster(jump) {
+  lctx.clearRect(0, 0, SIZE, SIZE);
+  $('#puzzle').innerHTML = `<div class="monster${jump ? ' jump' : ''}">${monsterSvg(state.pic.monster.parts)}</div>`;
+}
+async function removeMonster() {
+  const m = state.pic.monster, key = saveKey(m.id);
+  await saveMonsters((await loadMonsters()).filter(q => q.id !== m.id));
+  clearTimeout(state.saveTimer); state.saveTimer = 0;
+  await saving.get(key);
+  await db.del('paint', key); await db.del('paint', `${key}:stickers`); await db.del('thumbs', key);
+  pop(250); $('#backBtn').click();
+}
+
+// ----- the picture dances -----
+function startDance() {
+  if (!state.ready || game.kind) return;
+  if (stopDance) { stopDance(); return; }
+  if (finishFill) finishFill();
+  if (stroke.active) endStroke();
+  flushSave();
+  const whole = composite(), edge = edgeRegions(), L = state.labels;
+  let music = null; try { music = sound(); } catch (e) {}
+  $('#board').classList.add('dancing'); $('#danceBtn').classList.add('sel');
+  stopDance = dance({
+    ctx: fctx, size: SIZE, picture: whole, audio: music,
+    isBack: (x, y) => edge.has(L[((y * SIZE) | 0) * SIZE + ((x * SIZE) | 0)]),
+    onEnd: () => { stopDance = null; $('#board').classList.remove('dancing'); $('#danceBtn').classList.remove('sel'); if (mode === 'mirror' && !game.kind) drawMirrorGuide(); },
+  });
+  whole.width = 0;
 }
 
 // ----- mirror painting -----
@@ -1082,6 +1361,8 @@ function buildStickerTray() {
     const b = el('button', 'traysticker', e); b.setAttribute('aria-label', 'sticker');
     b.onclick = ev => {
       ev.stopPropagation();
+      if (!state.ready) return;
+      pushStickerUndo(stickerText());
       state.stickers.push({ e, x: Math.round(rand(350, 650)), y: Math.round(rand(350, 650)), s: STICKER_SIZES[1] });
       renderStickers(); saveStickers(); pop(880);
       $('#stickerTray').classList.remove('show');
@@ -1105,9 +1386,10 @@ function moveSticker(st) {
   st.el.style.left = st.x / 10 + '%'; st.el.style.top = st.y / 10 + '%';
   st.el.style.fontSize = Math.round(st.s * k) + 'px';
 }
+const stickerText = () => JSON.stringify(state.stickers.map(({ e, x, y, s }) => ({ e, x, y, s })));
 function saveStickers() {
   if (!state.pic) return;
-  db.put('paint', `${saveKey(state.pic.id)}:stickers`, JSON.stringify(state.stickers.map(({ e, x, y, s }) => ({ e, x, y, s }))));
+  db.put('paint', `${saveKey(state.pic.id)}:stickers`, stickerText());
   if (!game.kind) scheduleSave();   // refresh the thumbnail
 }
 function dragSticker(st) {
@@ -1117,7 +1399,7 @@ function dragSticker(st) {
     if (grab || !state.stickers.includes(st)) return;
     e.preventDefault(); e.stopPropagation();
     st.el.setPointerCapture(e.pointerId);
-    const p = at(e); grab = { id: e.pointerId, dx: p.x - st.x, dy: p.y - st.y, sx: e.clientX, sy: e.clientY, moved: false };
+    const before = stickerText(), p = at(e); grab = { before, id: e.pointerId, dx: p.x - st.x, dy: p.y - st.y, sx: e.clientX, sy: e.clientY, moved: false };
     stickerLayer.append(st.el); st.el.classList.add('lift');
     state.stickers.splice(state.stickers.indexOf(st), 1); state.stickers.push(st);   // bring to front
   });
@@ -1131,7 +1413,7 @@ function dragSticker(st) {
   const drop = e => {
     if (!grab || e.pointerId !== grab.id) return;
     e.stopPropagation();
-    const moved = grab.moved; grab = null; st.el.classList.remove('lift');
+    const moved = grab.moved; pushStickerUndo(grab.before); grab = null; st.el.classList.remove('lift');
     if (!moved) {
       st.s = STICKER_SIZES[(STICKER_SIZES.indexOf(st.s) + 1) % STICKER_SIZES.length] || STICKER_SIZES[1];
       moveSticker(st); pop(620);
@@ -1153,16 +1435,18 @@ function celebrate() {
     s: rand(5, 10) * k, c: cols[i % cols.length], r: rand(0, 6), vr: rand(-0.3, 0.3),
   });
   [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => pop(f), i * 110));
-  const t0 = performance.now();
+  const t0 = performance.now(), run = game.run;
   const step = now => {
+    if (run !== game.run) return;
     fctx.clearRect(0, 0, SIZE, SIZE);
+    if (game.kind === 'find') drawFind();
     for (const p of parts) {
       p.x += p.vx; p.y += p.vy; p.vy += 0.5 * k; p.r += p.vr;
       fctx.save(); fctx.translate(p.x, p.y); fctx.rotate(p.r); fctx.fillStyle = p.c;
       fctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); fctx.restore();
     }
     if (now - t0 < 2200) requestAnimationFrame(step);
-    else { fctx.clearRect(0, 0, SIZE, SIZE); drawNumbers(); }
+    else { fctx.clearRect(0, 0, SIZE, SIZE); drawNumbers(); if (game.kind === 'find') drawFind(); if (mode === 'mirror') drawMirrorGuide(); }
   };
   requestAnimationFrame(step);
 }
@@ -1171,5 +1455,5 @@ window.addEventListener('resize', () => { if (game.kind === 'number') requestAni
 // ---------- boot ----------
 buildToolbar();
 renderHome();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__colorfun = { state, game, fillAt, openPicture, PACKS }; // for testing
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.search.includes('offline'))) navigator.serviceWorker.register('sw.js').catch(() => {});
+window.__colorfun = { finishFill: () => finishFill && finishFill(), state, game, level, fillAt, openPicture, openMonster, composite, colorIn, edgeRegions, flushSave, saving, PACKS, EXTRAS, setMode: m => { mode = m; renderHome(); } }; // for the checks in tools/

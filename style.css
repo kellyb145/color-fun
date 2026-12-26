@@ -51,6 +51,8 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
 .round:active { transform: translateY(3px); box-shadow: none; }
 .round.yellow { background: var(--yellow); }
 .round.purple { background: #b39ddb; }
+.round.green { background: #c5e1a5; }
+.round.sel { outline: 4px solid var(--accent); }
 .round.off { opacity: .45; }
 .round.hold .ring {
   position: absolute; inset: -6px; border-radius: 50%; pointer-events: none;
@@ -86,8 +88,8 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
   font-size: 34px; display: grid; place-items: center; transition: transform .1s;
 }
 .tool.sel { background: #e8deff; outline: 4px solid var(--accent); transform: scale(1.06); }
-.sizes { display: flex; gap: 6px; }
-.size { width: 36px; height: 36px; border-radius: 50%; background: #fff; box-shadow: var(--shadow); display: grid; place-items: center; }
+.sizes { display: flex; gap: 4px; }
+.size { width: 46px; height: 46px; border-radius: 50%; background: #fff; box-shadow: var(--shadow); display: grid; place-items: center; }
 .size i { display: block; border-radius: 50%; background: #555; }
 .size.sel { outline: 3px solid var(--accent); }
 
@@ -109,6 +111,9 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
   .colors { grid-template-columns: repeat(3, 34px); gap: 5px; }
   .swatch { width: 34px; height: 34px; border-radius: 10px; }
   .size { width: 28px; height: 28px; }
+  .levels .tool { height: 34px; } .thing, .go { height: 44px; } .thing { width: 44px; }
+  .colors.finding, .colors.choices { grid-template-columns: repeat(3, 44px); gap: 5px; }
+  .level { font-size: 15px; }
 }
 
 /* portrait: picture on top, controls below */
@@ -124,7 +129,7 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
   .colors { grid-template-columns: repeat(11, 1fr); gap: 4px; justify-items: center; width: 100%; }
   .swatch { width: min(52px, 7.4vw); height: min(52px, 7.4vw); border-radius: min(16px, 2.4vw); }
   .tool { width: min(76px, 12.5vw); height: min(60px, 11vw); font-size: min(34px, 6.5vw); }
-  .round { width: min(64px, 13vw); height: min(64px, 13vw); font-size: min(30px, 6vw); }
+  .round { width: min(64px, 12vw); height: min(64px, 12vw); font-size: min(30px, 6vw); }
 }
 
 .overlay { position: fixed; inset: 0; background: rgba(40, 20, 80, .45); display: none; place-items: center; z-index: 10; }
@@ -137,9 +142,9 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
 .big.no { background: #e53935; }
 
 /* mode picker on the home screen */
-.modes { display: flex; justify-content: center; gap: 14px; margin: 0 0 18px; flex-wrap: wrap; }
+.modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 auto 18px; width: 100%; max-width: 900px; flex: none; }
 .mode {
-  display: flex; align-items: center; gap: 8px; padding: 10px 22px 10px 14px; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 8px; border-radius: 999px;
   background: #fff; box-shadow: var(--shadow); font-weight: 800; font-size: 22px; color: #555;
 }
 .mode .emoji { font-size: 34px; }
@@ -163,9 +168,9 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
   .colors.numbered { grid-template-columns: repeat(2, 44px); }
   .colors.numbered .swatch { width: 44px; height: 44px; }
   .swatch b { font-size: 20px; }
-  .mode { font-size: 18px; padding: 6px 16px 6px 10px; } .mode .emoji { font-size: 26px; }
+  .mode { font-size: 18px; padding: 6px; } .mode .emoji { font-size: 26px; }
 }
-@media (prefers-reduced-motion: reduce) { .swatch.nope { animation: none; } }
+
 
 /* stickers */
 .round.pink { background: #f8bbd0; }
@@ -186,7 +191,33 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
 #cover { display: none; pointer-events: none; }
 
 /* puzzle */
-.pieces { grid-area: tools; }
+.levels { grid-area: tools; }
+.level { font-weight: 900; font-size: 22px; color: #444; white-space: nowrap; }
+.levels.number .level, .levels.dots .level { font-size: 21px; }
+.level sup { font-size: 11px; letter-spacing: 1px; color: var(--accent); margin-top: -14px; }
+.levels.find .level { font-size: 26px; grid-template-rows: auto auto; line-height: 1; padding-top: 8px; }
+.levels.find .level sup { margin: 0; }
+.swatch.finished { opacity: .35; }
+.swatch.light b { color: #333; text-shadow: none; }
+.swatch b.word { font-size: 21px; }
+
+/* things to look for, and monster parts to choose from */
+.colors.finding, .colors.choices { grid-template-columns: repeat(2, 72px); gap: 10px; }
+.thing { width: 72px; height: 72px; padding: 6px; border-radius: 18px; background: #fff; box-shadow: var(--shadow); }
+.thing svg, .part svg { width: 100%; height: 100%; display: block; pointer-events: none; }
+.thing.sel { outline: 4px solid var(--accent); background: #e8deff; }
+.thing.found { background: #c8e6c9; opacity: .55; }
+.part { padding: 4px; }
+.dice { background: #ffe0b2; }
+.go { background: #a5d6a7; height: 76px; font-size: 42px; }
+.monster { width: 100%; height: 100%; }
+.monster svg { width: 100%; height: 100%; display: block; }
+.monster.jump { animation: jump .35s; transform-origin: 50% 90%; }
+@keyframes jump { 0% { transform: scale(1.06, .9); } 45% { transform: scale(.96, 1.06) translateY(-2%); } 100% { transform: none; } }
+.dancing #stickers { visibility: hidden; }
+.plus { position: relative; }
+.plus svg { opacity: .35; }
+.plus b { position: absolute; right: 8px; bottom: 8px; width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; font-size: 60px; line-height: 1; background: var(--accent); color: #fff; }
 .piece {
   position: absolute; pointer-events: auto; touch-action: none; border-radius: 6px;
   box-shadow: 0 0 0 3px #fff, 0 6px 14px rgba(0,0,0,.3); transition: box-shadow .15s, transform .15s;
@@ -196,3 +227,15 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
 .piece.placed { pointer-events: none; border-radius: 0; box-shadow: none; transition: none; transform: none; }
 .piececount i { display: grid; gap: 3px; width: 34px; height: 34px; }
 .piececount b { background: var(--accent); border-radius: 3px; }
+
+@media (max-width: 560px) { .mode { flex-direction: column; gap: 0; font-size: 13px; border-radius: 20px; padding: 6px 2px; } .mode .emoji { font-size: 28px; } }
+/* after the rules above, so they win */
+@media (orientation: portrait) {
+  .colors.finding { grid-template-columns: repeat(var(--n), min(72px, 13vw)); justify-content: center; }
+  .colors.choices { grid-template-columns: repeat(7, min(84px, 11.6vw)); gap: 6px; justify-content: center; }
+  .go { height: min(76px, 13vw); font-size: min(42px, 7vw); }
+  .thing { width: 100%; height: auto; aspect-ratio: 1; }
+  .levels .tool { width: min(76px, 10.4vw); }
+  .levels .level { width: min(90px, 18vw); }
+}
+@media (prefers-reduced-motion: reduce) { .swatch.nope, .monster.jump { animation: none; } }
