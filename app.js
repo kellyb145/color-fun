@@ -773,8 +773,8 @@ function edgeRegions() {
 }
 // The finished picture: every space in its color, with a soft background where the picture has a white one.
 function colorIn() {
-  const targets = numberTargets(), bg = (EXTRAS[state.pic.id] || {}).bg;
-  if (bg) for (const id of edgeRegions()) if ((targets.get(id) || BLANK) === BLANK) targets.set(id, bg);
+  const targets = numberTargets(), { bg, back = [] } = EXTRAS[state.pic.id] || {};   // back: places where the background shows through
+  if (bg) for (const id of [...edgeRegions(), ...back.map(([x, y]) => regionAt(x * U, y * U))]) if ((targets.get(id) || BLANK) === BLANK) targets.set(id, bg);
   for (const [id, c] of targets) if (c !== BLANK) paintRegion(id, c);
 }
 

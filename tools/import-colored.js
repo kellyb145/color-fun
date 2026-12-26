@@ -2,7 +2,9 @@
 // into a picture pack: line art PNG, small thumbnail, color-by-number hints and connect-the-dots path.
 // The colors come from the colored picture itself, so nothing has to be typed in by hand.
 // Usage: NODE_PATH=... node tools/import-colored.js <folder with pictures> [pack id ...]
-// Which pictures go in which pack: tools/packs.json.
+// Which pictures go in which pack: tools/packs.json. Per picture, to correct what the program cannot know:
+//   swap {color: color}   fix [[x, y, color]]   back [[x, y]] background seen between things   dots [[x, y]]
+//   opt {seal: [[x, y, x, y]]} closes a gap in an outline (in pixels of the 1536 px line art)
 const fs = require('fs'), path = require('path');
 const { launch } = require('./lib/browser.js'), { grayPng } = require('./lib/png.js');
 const root = path.join(__dirname, '..'), packs = JSON.parse(fs.readFileSync(path.join(__dirname, 'packs.json'), 'utf8'));
@@ -51,7 +53,7 @@ function colorsFor(areas, max, swap = {}) {
       fs.writeFileSync(path.join(root, 'art/thumbs', p.id + '.png'), grayPng(Buffer.from(r.thumb, 'base64'), 320, 320));
       const col = colorsFor(r.areas, p.max || 9, p.swap);
       const at = {}; for (const [x, y, c] of p.fix || []) at[[x, y]] = c;
-      extras[p.id] = { bg: pack.bg, colors: r.areas.map((a, i) => [...a.at, at[a.at] || col[i]]), dots: r.dots };
+      extras[p.id] = { bg: pack.bg, colors: r.areas.map((a, i) => [...a.at, at[a.at] || col[i]]), dots: p.dots || r.dots, ...(p.back && { back: p.back }) };
       const n = new Set(col.filter(c => c !== '#ffffff')).size;
       console.log(`${p.id}: ${r.areas.length} spaces, ${n} colors, ${r.dots.length} dots, line ${r.width.toFixed(1)}+${(2 * r.grow).toFixed(1)}, ${(png.length / 1024) | 0} KB` +
         (r.mixed.length ? `  MIXED ${JSON.stringify(r.mixed)}` : ''));
