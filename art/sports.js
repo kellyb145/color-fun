@@ -11,5 +11,9 @@ export default {
     { id: 'sports-skate', title: "Ice Skating", src: 'art/sports/skate.png', thumb: 'art/thumbs/sports-skate.png' },
     { id: 'sports-tennis', title: "Tennis", src: 'art/sports/tennis.png', thumb: 'art/thumbs/sports-tennis.png' },
     { id: 'sports-karate', title: "Karate", src: 'art/sports/karate.png', thumb: 'art/thumbs/sports-karate.png' },
+    { id: 'sports-bike', title: "Biking", src: 'art/sports/bike.png', thumb: 'art/thumbs/sports-bike.png' },
+    { id: 'sports-skateboard', title: "Skateboard", src: 'art/sports/skateboard.png', thumb: 'art/thumbs/sports-skateboard.png' },
+    { id: 'sports-hockey', title: "Hockey", src: 'art/sports/hockey.png', thumb: 'art/thumbs/sports-hockey.png' },
+    { id: 'sports-winner', title: "Winners", src: 'art/sports/winner.png', thumb: 'art/thumbs/sports-winner.png' },
   ],
 };

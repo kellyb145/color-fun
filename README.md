@@ -5,7 +5,7 @@ An ad-free coloring app for kids 3 to 7, made for family and friends. It runs in
 - Eight modes:
   - **Color**: free coloring; the dancer button makes the finished picture dance to a little tune
   - **Numbers**: color by number, by sum (`2+3`) or by sight word (`the`); tapping a color reads its word aloud
-  - **Dots**: connect the dots, counting by 1, 2, 5 or 10; only the first level points at the next dot
+  - **Dots**: connect the dots, counting by 1, 2, 5 or 10; the easy level always points at the next dot, the others only at the start or when the child is stuck
   - **Find**: small things hide in the picture, almost the same color as their hiding place; three levels, new places every time.
     Tap a thing in the list for a hint
   - **Monsters**: build a monster from parts, then color it like any other picture

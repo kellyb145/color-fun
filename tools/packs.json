@@ -37,23 +37,23 @@
     {"id":"sports-skate","title":"Ice Skating","from":"spo-skate","opt":{"seal":[[899,1050,899,1112]]},"back":[[600,780]]},
     {"id":"sports-tennis","title":"Tennis","from":"spo-tennis","swap":{"#9ccc65":"#fdd835"}},
     {"id":"sports-karate","title":"Karate","from":"spo-karate"},
-    {"id":"sports-bike","title":"Biking","from":"spo-bike"},
-    {"id":"sports-skateboard","title":"Skateboard","from":"spo-skateboard"},
+    {"id":"sports-bike","title":"Biking","from":"spo-bike","back":[[575,568],[569,638],[551,802],[434,663],[508,681],[451,717]]},
+    {"id":"sports-skateboard","title":"Skateboard","from":"spo-skateboard","back":[[589,623]]},
     {"id":"sports-hockey","title":"Hockey","from":"spo-hockey"},
-    {"id":"sports-winner","title":"Winners","from":"spo-winner"}
+    {"id":"sports-winner","title":"Winners","from":"spo-winner","back":[[579,112],[367,114],[424,391],[517,389]],"swap":{}}
   ]},
   {"id":"dinos","title":"Dinosaurs","icon":"🦖","bg":"#fff3c4","pictures":[
     {"id":"dinos-trex","title":"T-Rex","from":"din-trex","fix":[[641,635,"#fff59d"]]},
     {"id":"dinos-stego","title":"Stegosaurus","from":"din-stego","swap":{"#d7a86e":"#fff59d","#f48fb1":"#e53935"}},
     {"id":"dinos-longneck","title":"Long Neck","from":"din-longneck"},
     {"id":"dinos-tricera","title":"Triceratops","from":"din-tricera"},
-    {"id":"dinos-ptero","title":"Pterodactyl","from":"din-ptero"},
+    {"id":"dinos-ptero","title":"Pterodactyl","from":"din-ptero","opt":{"seal":[[72,1471,1455,1471]]},"swap":{"#bdbdbd":"#f48fb1"}},
     {"id":"dinos-hatch","title":"Hatching","from":"din-hatch"},
     {"id":"dinos-volcano","title":"Volcano","from":"din-volcano"},
     {"id":"dinos-ankylo","title":"Ankylosaurus","from":"din-ankylo"},
-    {"id":"dinos-mom","title":"Mom and Baby","from":"din-mom"},
-    {"id":"dinos-spino","title":"Fishing","from":"din-spino"},
-    {"id":"dinos-raptor","title":"Scooter","from":"din-raptor"},
-    {"id":"dinos-dig","title":"Dino Dig","from":"din-dig"}
+    {"id":"dinos-mom","title":"Mom and Baby","from":"din-mom","swap":{"#26a69a":"#43a047"}},
+    {"id":"dinos-spino","title":"Fishing","from":"din-spino","back":[[738,306],[637,408]]},
+    {"id":"dinos-raptor","title":"Scooter","from":"din-raptor","back":[[684,701]]},
+    {"id":"dinos-dig","title":"Dino Dig","from":"din-dig","back":[[477,648]]}
   ]}
 ]
