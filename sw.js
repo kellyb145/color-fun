@@ -1,6 +1,6 @@
 // Offline support. All files of one version are stored together and served from there, so a page never
 // mixes old and new files. The list and the cache name are written by tools/build-sw.js.
-const CACHE = 'colorfun-e4cd22ff3387';
+const CACHE = 'colorfun-67418b5b215d';
 const FILES = [
   './',
   'app.js',
@@ -73,6 +73,7 @@ const FILES = [
   'art/gemini/whale-shark.png',
   'art/halloween.js',
   'art/index.js',
+  'art/lessons.js',
   'art/ocean.js',
   'art/space.js',
   'art/sports.js',
@@ -180,8 +181,11 @@ const FILES = [
   'icon-192.png',
   'icon-512.png',
   'index.html',
+  'learn.js',
   'manifest.json',
   'monster.js',
+  'robot-dance.js',
+  'robot.js',
   'style.css',
 ];
 self.addEventListener('install', e => {

@@ -95,7 +95,7 @@ export function poseAt(step) {
   const part = Math.floor(step / 16) % 4, s = step % 16, beat = s >> 1, odd = s % 2, side = beat % 2 ? 1 : -1;
   if (part === 0) return { left: side < 0 ? 1 : 0, right: side > 0 ? 1 : 0, nod: side * (odd ? 9 : 4), up: odd ? 12 : 0, top: -side * 8 };      // one arm, other arm
   if (part === 1) return { up: [0, 24, 0, 12][s % 4], high: [0, 14, 14, 0][s % 4], left: [0, 0.5, 1, 0.5][s % 4], right: [0, 0.5, 1, 0.5][s % 4], top: odd ? 9 : -9 };      // up and down
-  if (part === 2) { const walk = [-1, -2, -3, -2, -1, 0, 1, 2, 3, 2, 1, 0, -1, 0, 1, 0][s]; return { x: walk * 34, lean: odd ? 4 : -4, nod: odd ? -7 : 7, left: odd ? 0.7 : 0.1, right: odd ? 0.1 : 0.7 }; }      // steps to the side
+  if (part === 2) { const walk = [-1, -2, -3, -2, -1, 0, 1, 2, 3, 2, 1, 0, -1, 0, 1, 0][s]; return { x: walk * 29, lean: odd ? 4 : -4, nod: odd ? -7 : 7, left: odd ? 0.7 : 0.1, right: odd ? 0.1 : 0.7 }; }      // steps to the side
   return { wide: [1, 0.55, 0.12, -0.55, -1, -0.55, -0.12, 0.55][s % 8], left: 0.55, right: 0.55, up: odd ? 10 : 0, nod: 0, top: odd ? 9 : -9 };      // turns around in clicks
 }
 const KEYS = ['x', 'lean', 'up', 'left', 'right', 'nod', 'high', 'top'], SNAP = 0.07;

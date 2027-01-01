@@ -1,5 +1,5 @@
 // Plays the app like a child would, with real touches, and checks what happens. Four checks at a time, each in its own
-// browser; about a minute and a half. AT_ONCE=1 runs them one by one, for a slow computer.
+// browser; about two minutes. AT_ONCE=1 runs them one by one, for a slow computer.
 // Usage: NODE_PATH=... node tools/check-app.js [part of a check's name]
 const { openApp } = require('./lib/app.js');
 const only = process.argv[2]; let bad = 0;
