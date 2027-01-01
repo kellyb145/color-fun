@@ -55,13 +55,25 @@ export function showStep(where, lesson, n, look, play = true) {
 
 // ---------- spaces to fill in a child's own drawing ----------
 // A child's lines wobble and do not quite meet. Two roomy places joined only by a narrow opening count as two spaces:
-// starting from the middle of every open place, areas grow until they touch. Where they touch in a passage that is
-// narrow (GAP) and much narrower than both of them, the passage stays closed; otherwise they become one.
+// starting from the middle of every open place, areas grow until they touch. They become one, unless they touch in an
+// opening that is narrow (GAP) and quickly gets wider on both sides, as between two ends of a line. A long narrow
+// passage does not do that, so it stays in one piece. Small solid dots, such as eyes, do not count as lines here.
 // labels: one number for each pixel, 0 is free and -1 is a line when it comes in. queue: room to work in.
-const GAP = 16, NARROW = 1.7;            // half the widest opening, in pixels of the half-size map: 64 of 1536 pixels, about 4 % of the page
+const GAP = 16, WIDER = 1.7;            // half the widest opening, in pixels of the half-size map: 64 of 1536 pixels, about 4 % of the page
 export function findSpaces(labels, size, queue) {
   const H = size >> 1, N = H * H, d = new Float32Array(N), far = 1e6;
   for (let y = 0; y < H; y++) for (let x = 0; x < H; x++) { const p = (y * size + x) * 2; d[y * H + x] = labels[p] < 0 || labels[p + 1] < 0 || labels[p + size] < 0 || labels[p + size + 1] < 0 ? 0 : far; }
+  for (let s = 0; s < N; s++) {
+    if (d[s]) continue;
+    let head = 0, tail = 0, x0 = H, x1 = 0, y0 = H, y1 = 0; queue[tail++] = s; d[s] = -1;
+    while (head < tail) {
+      const p = queue[head++], x = p % H, y = (p / H) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      for (let v = Math.max(0, y - 1); v <= Math.min(H - 1, y + 1); v++) for (let u = Math.max(0, x - 1); u <= Math.min(H - 1, x + 1); u++) { const q = v * H + u; if (!d[q]) { d[q] = -1; queue[tail++] = q; } }
+    }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    if (Math.max(w, h) < 50 && tail > w * h * 0.6) for (let i = 0; i < tail; i++) d[queue[i]] = far;
+  }
+  for (let i = 0; i < N; i++) if (d[i] < 0) d[i] = 0;
   const D2 = Math.SQRT2;
   for (let y = 0; y < H; y++) for (let x = 0; x < H; x++) {
     const i = y * H + x; let v = d[i]; if (!v) continue;
@@ -82,6 +94,19 @@ export function findSpaces(labels, size, queue) {
   for (let i = 0; i < N; i++) order[start[slot(d[i])]++] = i;
   const part = new Int32Array(N), up = [0], peak = [0];      // up: the area that an area has become a part of
   const top = a => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; };
+  const shut = [];                                          // the openings that stay closed: x, y, half the width
+  const isOpening = (x, y, v, a, b) => {
+    if (v >= GAP) return false;
+    if (shut.some(([u, w, r]) => (u - x) ** 2 + (w - y) ** 2 <= (r + 3) ** 2)) return true;
+    const need = v * WIDER + 1, reach = Math.ceil(v * 2.5 + 22); if (peak[a] < need || peak[b] < need) return false;
+    let one = false, two = false;
+    for (let w = Math.max(0, y - reach); w <= Math.min(H - 1, y + reach); w++) for (let u = Math.max(0, x - reach); u <= Math.min(H - 1, x + reach); u++) {
+      const q = w * H + u; if (d[q] < need || !part[q] || (u - x) ** 2 + (w - y) ** 2 > reach * reach) continue;
+      const t = top(part[q]); if (t === a) one = true; else if (t === b) two = true;
+      if (one && two) { shut.push([x, y, v]); return true; }
+    }
+    return false;
+  };
   for (let n = 0; n < N; n++) {
     const i = order[n], v = d[i]; if (!v) break;
     const x = i % H; let mine = 0, best = -1;
@@ -91,7 +116,7 @@ export function findSpaces(labels, size, queue) {
       const a = top(part[j]);
       if (!mine) { mine = a; best = d[j]; continue; }
       if (a === mine) continue;
-      if (v < GAP && Math.min(peak[a], peak[mine]) > v * NARROW + 2) { if (d[j] > best) { mine = a; best = d[j]; } continue; }
+      if (isOpening(x, (i / H) | 0, v, a, mine)) { if (d[j] > best) { mine = a; best = d[j]; } continue; }
       const [big, small] = peak[a] > peak[mine] ? [a, mine] : [mine, a]; up[small] = big; mine = big;
     }
     if (!mine) { mine = up.length; up.push(mine); peak.push(v); }

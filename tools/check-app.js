@@ -9,7 +9,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 const queue = [];
 const check = (name, fn, options) => { if (!only || name.includes(only)) queue.push([name, fn, options]); };
 async function run([name, fn, options]) {
-  const app = await openApp(options), { page } = app, t0 = Date.now();
+  const app = await openApp(options), { page } = app, t0 = Date.now(); page.setDefaultTimeout(15000);
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
   const h = {
@@ -18,13 +18,20 @@ async function run([name, fn, options]) {
     open: async (mode, id) => { await page.evaluate(([m, id]) => { const C = __colorfun; C.setMode(m); return C.openPicture(C.PACKS.flatMap(p => p.pictures).find(p => p.id === id)); }, [mode, id]); },
     // position in the picture (0..1000) to position on the screen
     at: async (x, y) => { const b = await page.locator('#board').boundingBox(); return [b.x + x * b.width / 1000, b.y + y * b.height / 1000]; },
-    drag: async pts => { const b = await page.locator('#board').boundingBox(), q = pts.map(([x, y]) => [b.x + x * b.width / 1000, b.y + y * b.height / 1000]); await touch('touchStart', ...q[0]); for (const p of [...q.slice(1), q.at(-1), q.at(-1)]) { await wait(20); await touch('touchMove', ...p); } await touch('touchEnd'); },   // slows down like a finger: after a flick Chrome ignores the next tap
+    drag: async pts => { const b = await page.locator('#board').boundingBox(), q = pts.map(([x, y]) => [b.x + x * b.width / 1000, b.y + y * b.height / 1000]); await touch('touchStart', ...q[0]); for (const p of q.slice(1)) { await wait(20); await touch('touchMove', ...p); } for (const d of [1, 2]) { await wait(45); await touch('touchMove', q.at(-1)[0] + d % 2, q.at(-1)[1]); } await touch('touchEnd'); },   // slows down like a finger: after a flick Chrome ignores the next tap
     tapAt: async (x, y) => { const [u, v] = await h.at(x, y); await touch('touchStart', u, v); await touch('touchEnd'); },
     painted: () => page.evaluate(() => { const d = document.querySelector('#paint').getContext('2d').getImageData(0, 0, 1536, 1536).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++; return n; }),
+    lesson: async (id, step = 1) => { await page.evaluate(([id, step]) => { __colorfun.setMode('learn'); return __colorfun.newDrawing(id, { step }); }, [id, step]); },
+    // draws the new lines of this step like a child: wobbly, and circles do not quite close
+    trace: async () => {
+      const lines = await page.evaluate(() => { const C = __colorfun, d = C.state.pic.drawing, s = C.LESSONS.find(l => l.id === d.subject).steps[d.step - 1]; return [...s.lines.map(l => l.split(' ').map(p => p.split(',').map(Number))), ...s.dots.map(([x, y]) => [[x - 6, y], [x + 6, y + 5], [x, y - 5]])]; });
+      for (const l of lines) { const every = Math.max(1, Math.floor(l.length / 14)), p = l.filter((_, i) => i % every === 0 || i === l.length - 1), shut = Math.hypot(p[0][0] - p.at(-1)[0], p[0][1] - p.at(-1)[1]) < 3 && p.length > 6; if (shut) { const [a, z] = [p.at(-2), p.at(-1)], d = Math.hypot(z[0] - a[0], z[1] - a[1]), k = Math.max(0, 1 - 18 / d); p[p.length - 1] = [a[0] + (z[0] - a[0]) * k, a[1] + (z[1] - a[1]) * k]; } await h.drag(p.map(([x, y], i) => [x + Math.sin(i * 1.7) * 4, y + Math.cos(i * 2.3) * 4])); await wait(30); }
+    },
+    ready: () => page.waitForFunction(() => __colorfun.state.ready, null, { timeout: 15000 }),
     until: (fn, arg) => page.waitForFunction(fn, arg, { timeout: 15000 }),
   };
   try { await fn(h); if (app.errors.length) throw new Error(app.errors.join(' | ')); console.log(`ok    ${name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`); }
-  catch (e) { bad++; console.log(`WRONG ${name}: ${e.message.split('\n')[0]}`); }
+  catch (e) { bad++; console.log(`WRONG ${name}: ${e.message.split('\n').slice(0, 2).join(' ')} ${(e.stack.match(/check-app\.js:\d+:\d+/g) || []).slice(0, 3).join(' ')}`); }
   await app.close();
 }
 
@@ -45,6 +52,11 @@ async function run([name, fn, options]) {
     await h.open('mirror', 'draw-1'); await sizes('mirror');
     await h.page.evaluate(() => __colorfun.openMade({ id: 'monster-1', parts: { body: 1, eyes: 1, mouth: 1, top: 1, arms: 1, legs: 1, tummy: 1 }, building: true })); await wait(300);
     for (let i = 1; i <= 7; i++) { await h.page.locator('#levels .part').nth(i - 1).tap(); await sizes(`monster part ${i}`); }
+    await h.page.evaluate(() => { __colorfun.setMode('robot'); return __colorfun.openMade({ id: 'robot-1', type: 'robot', parts: { head: 2, eyes: 1, mouth: 1, top: 4, body: 1, panel: 1, arms: 1, legs: 2 }, building: true }); }); await wait(300);
+    for (let i = 1; i <= 8; i++) { await h.page.locator('#levels .part').nth(i - 1).tap(); await sizes(`robot part ${i}`); }
+    await h.lesson('train'); await sizes('draw, trace'); await h.tap('[aria-label=copy]'); await wait(200);
+    const r = await h.page.evaluate(() => [...document.querySelectorAll('#levels button, .card')].map(b => b.getBoundingClientRect()).filter(r => r.width < 43.5 || r.height < 43.5 || r.x < 0 || r.y < 0 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1).length); ok(!r, `draw, copy: ${r} buttons are too small or off the screen`);
+    const b = await h.page.locator('#board').boundingBox(); ok(b.width >= Math.min(w, hgt) * 0.7, `draw, copy: the page is only ${b.width | 0} wide`);
   }, { viewport: { width: w, height: hgt } });
 
   await check('color: fill, undo during the fill, keep the picture when leaving fast', async h => {
@@ -125,6 +137,89 @@ async function run([name, fn, options]) {
     await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(500); ok(await h.page.locator('#packGrid .tile').count() === 1, 'was not removed');
   });
 
+  await check('robot: build, color, dance, come back, change, remove', async h => {
+    await h.page.evaluate(() => __colorfun.setMode('robot')); await h.tap('button[aria-label="New robot"]'); await wait(700);
+    for (const [part, choice] of [[0, 2], [3, 4], [6, 2], [7, 1]]) { await h.page.locator('#levels .part').nth(part).tap(); await h.page.locator('#colors .thing').nth(choice).tap(); }
+    const parts = await h.page.evaluate(() => __colorfun.state.pic.made.parts); ok(parts.head === 2 && parts.top === 4 && parts.arms === 2 && parts.legs === 1, 'the chosen parts are not used');
+    await h.tap('.go'); await wait(900); ok(await h.page.locator('#tools:visible').count() === 1, 'no coloring'); await h.tapAt(500, 535); await wait(400); const n = await h.painted(); ok(n > 1000, 'cannot be colored');
+    await h.tap('#danceBtn'); await h.until(() => document.querySelector('#board.dancing')); await wait(500); ok(await h.page.evaluate(() => { const d = document.querySelector('#fx').getContext('2d').getImageData(700, 700, 100, 100).data; return d.some(v => v); }), 'does not dance'); await h.tapAt(500, 500); ok(await h.page.locator('#board.dancing').count() === 0, 'does not stop'); ok(await h.painted() === n, 'dancing changed the robot');
+    await h.page.evaluate(() => { const b = document.querySelector('#danceBtn'); b.click(); b.click(); }); await wait(700); ok(await h.page.locator('#board.dancing').count() === 0 && await h.page.locator('#danceBtn.sel').count() === 0, 'dances although it was stopped at once');
+    await h.page.evaluate(() => { document.querySelector('#danceBtn').click(); document.querySelector('#backBtn').click(); }); await wait(700); ok(await h.page.locator('#board.dancing').count() === 0, 'dances after leaving');
+    ok(await h.page.locator('#packGrid .tile img').count() === 1, 'no colored thumbnail'); await h.page.locator('#packGrid .tile').nth(1).tap(); await wait(800); ok(await h.painted() === n, 'the colors are gone');
+    await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(300); ok(await h.page.locator('.go:visible').count() === 1, 'does not go back to choosing parts'); await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(500); ok(await h.page.locator('#packGrid .tile').count() === 1, 'was not removed');
+  });
+  await check('robot: dances to the end', async h => {
+    await h.page.evaluate(() => { __colorfun.setMode('robot'); return __colorfun.openMade({ id: 'robot-1', type: 'robot', parts: { head: 0, eyes: 0, mouth: 0, top: 0, body: 0, panel: 0, arms: 0, legs: 0 } }); }); await h.tap('#danceBtn'); await h.until(() => document.querySelector('#board.dancing')); await wait(12000); ok(await h.page.locator('#board.dancing').count() === 1, 'stops too early'); await wait(2500); ok(await h.page.locator('#board.dancing').count() === 0, 'goes on for ever');
+  });
+  await check('robot: monsters and robots stay apart', async h => {
+    for (const kind of ['monster', 'robot', 'robot']) { await h.page.evaluate(k => __colorfun.setMode(k), kind); await wait(200); await h.tap(`button[aria-label="New ${kind}"]`); await wait(600); await h.tap('.go'); await wait(600); await h.tap('#backBtn'); await wait(300); }
+    for (const [kind, n] of [['monster', 2], ['robot', 3]]) { await h.page.evaluate(k => __colorfun.setMode(k), kind); await wait(300); ok(await h.page.locator('#packGrid .tile').count() === n, `${kind}: wrong number on the shelf`); }
+  });
+
+  // ----- learn to draw -----
+  const ink = h => h.painted();
+  await check('draw: a whole lesson, then color, sticker, dance, come back', async h => {
+    await h.page.evaluate(() => __colorfun.setMode('learn')); await h.tap('[aria-label="Fish"]'); await h.ready();
+    for (let i = 0; i < 4; i++) { await wait(300); await h.trace(); ok(await h.page.evaluate(() => __colorfun.state.pic.drawing.step) === i + 1, 'the step is wrong'); await h.tap(i < 3 ? '.next' : '[aria-label="color it"]'); }
+    await h.until(() => __colorfun.state.ready && __colorfun.state.pic.drawing.done); await wait(400);
+    ok(await h.page.evaluate(() => !document.querySelector('#under').innerHTML), 'the guide is still there'); ok(await h.painted() === 0, 'the page is not clean for coloring');
+    await h.tap('.tool[data-tool=fill]'); await h.tapAt(450, 620); await wait(450); const body = await h.painted(); ok(body > 150000 && body < 600000, `the body of the fish does not fill well (${body})`);
+    await h.tapAt(850, 510); await wait(450); const tail = await h.painted() - body; ok(tail > 20000 && tail < 200000, `the tail does not fill well (${tail})`);
+    await h.tap('#stickerBtn'); await h.tap('.traysticker'); await h.tap('#danceBtn'); await wait(600); ok(await h.page.locator('#board.dancing').count() === 1, 'does not dance'); await h.tapAt(500, 500);
+    await h.tap('#backBtn'); await wait(700); await h.tap('[aria-label="My drawings"]'); await wait(600); ok(await h.page.locator('#picGrid .tile img').count() === 1, 'the drawing is not on the shelf');
+    await h.page.reload(); await h.until(() => window.__colorfun); await h.page.evaluate(() => __colorfun.setMode('learn')); await wait(300); await h.tap('[aria-label="My drawings"]'); await wait(300); await h.tap('#picGrid .tile'); await h.ready();
+    ok(await h.painted() === body + tail, 'the colors are gone'); ok(await h.page.locator('.sticker').count() === 1, 'the sticker is gone'); ok(await h.page.evaluate(() => { const d = document.querySelector('#lines').getContext('2d').getImageData(0, 0, 1536, 1536).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) n++; return n; }) > 20000, 'the lines are gone');
+    await h.tap('#backBtn'); await wait(400); ok(await h.page.evaluate(() => document.querySelector('.screen.active').id) === 'pack', 'does not go back to the shelf');
+    await h.tap('#picGrid .tile'); await h.ready(); await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(600); await h.ready(); ok(await ink(h) > 20000 && await h.page.evaluate(() => __colorfun.game.kind) === 'learn', 'does not go back to drawing');
+    await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(200); ok(await ink(h) === 0, 'the page is not empty'); await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(700); ok(await h.page.locator('[aria-label="My drawings"]:disabled').count() === 1, 'was not removed');
+  });
+  await check('draw: leave in the middle, come back, turn the iPad, go on', async h => {
+    await h.lesson('cat'); await h.trace(); await h.tap('.next'); await h.trace(); await h.tap('#undoBtn'); const n = await ink(h); ok(n > 5000, 'no line'); await h.tap('#backBtn'); await wait(700);
+    await h.tap('[aria-label="My drawings"]'); await wait(400); await h.tap('#picGrid .tile'); await h.ready(); ok(await ink(h) === n, 'the lines are gone'); ok(await h.page.evaluate(() => __colorfun.state.pic.drawing.step) === 2, 'the step is gone');
+    await h.page.setViewportSize({ width: 810, height: 1080 }); await wait(300); ok(await ink(h) === n, 'turning changed the drawing'); await h.trace(); ok(await ink(h) > n, 'cannot draw after turning'); await h.tap('[aria-label="step back"]'); ok(await h.page.evaluate(() => __colorfun.state.pic.drawing.step) === 1, 'no step back'); ok(await ink(h) > n, 'going back removed lines');
+    await h.tap('[aria-label=copy]'); await h.page.setViewportSize({ width: 1080, height: 810 }); await wait(300); ok(await h.page.locator('.card svg').count() === 1, 'no example'); ok(await h.page.locator('#under svg').count() === 0, 'the guide shows although it should be copied');
+    await h.tap('.card'); await wait(200); ok(await h.page.locator('.bigcard svg').count() === 1, 'the example does not get big'); const m = await ink(h); await h.tapAt(300, 300); await wait(100); ok(await h.page.locator('.bigcard').count() === 0 && await ink(h) === m, 'closing the big example draws');
+    await h.tap('.pen[aria-label=eraser]'); await h.drag([[290, 330], [400, 330], [700, 330], [720, 330]]); ok(await ink(h) < m, 'the eraser does nothing');
+  });
+  await check('draw: next always works, with an empty page too', async h => {
+    await h.lesson('sun'); for (let i = 0; i < 2; i++) await h.tap('.next'); await h.tap('[aria-label="color it"]'); await h.until(() => __colorfun.state.ready && __colorfun.game.kind === null); await h.tapAt(500, 500); await wait(400); ok(await h.painted() > 2e6, 'an empty page cannot be filled');
+  });
+  await check('draw: quick double taps', async h => {
+    await h.page.evaluate(() => { __colorfun.setMode('learn'); const t = document.querySelector('[aria-label="Cat"]'); t.click(); t.click(); document.querySelector('[aria-label="Dog"]').click(); }); await h.ready(); await wait(300); ok(await h.page.evaluate(() => __colorfun.state.pic.drawing.subject) === 'dog', 'the wrong lesson opened');
+    await h.trace(); await h.page.evaluate(() => { for (let i = 0; i < 12; i++) { const b = document.querySelector('.next') || document.querySelector('[aria-label="color it"]'); b.click(); } }); await h.until(() => __colorfun.state.ready && __colorfun.game.kind === null); await wait(900);
+    ok(await h.page.evaluate(() => __colorfun.state.pic.drawing.step) === 6, 'the steps got mixed up'); await h.tap('#backBtn'); await wait(600); await h.tap('[aria-label="My drawings"]'); await wait(400); ok(await h.page.locator('#picGrid .tile').count() === 1, 'more than one drawing was made');
+    await h.page.evaluate(() => { const t = document.querySelector('#picGrid .tile'); t.click(); document.querySelector('#backBtn').click(); }); await wait(700); ok(await h.page.evaluate(() => document.querySelector('.screen.active').id) === 'pack', 'a picture opens after leaving');
+  });
+  await check('draw: put away during a line', async h => {
+    await h.lesson('apple'); const cdp = await h.page.context().newCDPSession(h.page), [x, y] = await h.at(300, 300), t = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+    await t('touchStart', x, y); await t('touchMove', x + 60, y + 20); await wait(60); await h.page.evaluate(() => window.dispatchEvent(new Event('pagehide'))); await wait(900); await h.page.reload(); await h.until(() => window.__colorfun);
+    await h.page.evaluate(() => __colorfun.setMode('learn')); await wait(300); await h.tap('[aria-label="My drawings"]'); await wait(300); await h.tap('#picGrid .tile'); await h.ready(); ok(await ink(h) > 300, 'the line is gone');
+  });
+  // a photo from a phone: big, lying on its side, with a note that says how to turn it
+  const photo = (h, w = 4000, hgt = 3000) => h.page.evaluate(async ([w, hgt]) => {
+    const c = document.createElement('canvas'); c.width = w; c.height = hgt; const g = c.getContext('2d'); g.fillStyle = '#2e7d32'; g.fillRect(0, 0, w, hgt); g.fillStyle = '#e53935'; g.fillRect(0, 0, w / 4, hgt);      // red on the left: on top once it is turned
+    const b = new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/jpeg', 0.8))).arrayBuffer()), exif = [0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+    window.photoFile = new File([b.slice(0, 2), new Uint8Array(exif), b.slice(2)], 'photo.jpg', { type: 'image/jpeg' });
+  }, [w, hgt]);
+  await check('photo: trace it, nothing of it is kept', async h => {
+    await photo(h); await h.page.evaluate(() => { __colorfun.setMode('learn'); return __colorfun.pickPhoto(photoFile); }); await h.ready();
+    const p = await h.page.evaluate(() => { const c = document.querySelector('#under canvas'), d = (x, y) => [...c.getContext('2d').getImageData(x, y, 1, 1).data]; return { w: c.width, h: c.height, top: d(c.width / 2, 20), low: d(c.width / 2, c.height - 20), faint: getComputedStyle(c).opacity }; });
+    ok(p.h === 1100 && p.w === 825, `not small and upright: ${p.w} x ${p.h}`); ok(p.top[0] > 180 && p.low[1] > p.low[0], 'the photo is not turned the right way'); ok(+p.faint < 0.6, 'the photo is not faint');
+    await h.drag([[300, 300], [500, 250], [700, 300], [700, 700], [300, 700], [300, 315]]); const n = await ink(h); await h.tap('[aria-label=copy]'); ok(await h.page.locator('.card canvas').count() === 1, 'the photo is not beside the page'); await h.tap('[aria-label=trace]'); await wait(1200);
+    // everything that is stored, looked at pixel by pixel: no red and no green
+    const colors = () => h.page.evaluate(async () => { const d = await new Promise(r => { const q = indexedDB.open('colorfun'); q.onsuccess = () => r(q.result); }), seen = []; for (const s of ['paint', 'thumbs']) { const t = d.transaction(s).objectStore(s), all = q => new Promise(r => { q.onsuccess = () => r(q.result); }), [keys, vals] = [await all(t.getAllKeys()), await all(d.transaction(s).objectStore(s).getAll())]; for (const [i, v] of vals.entries()) { const b = v instanceof Blob ? v : typeof v === 'string' && v.startsWith('data:') ? await (await fetch(v)).blob() : null; if (!b) { seen.push([keys[i], 0]); continue; } const m = await createImageBitmap(b), c = document.createElement('canvas'); c.width = m.width; c.height = m.height; const g = c.getContext('2d'); g.drawImage(m, 0, 0); const px = g.getImageData(0, 0, c.width, c.height).data; let bad = 0; for (let j = 0; j < px.length; j += 4) if (px[j + 3] > 30 && Math.max(px[j], px[j + 1], px[j + 2]) - Math.min(px[j], px[j + 1], px[j + 2]) > 40) bad++; seen.push([keys[i], bad]); } } d.close(); return seen; });
+    let c = await colors(); ok(c.length >= 3 && c.every(q => !q[1]), `something of the photo is stored: ${c}`);
+    await h.page.reload(); await h.until(() => window.__colorfun); await h.page.evaluate(() => __colorfun.setMode('learn')); await wait(300); await h.tap('[aria-label="My drawings"]'); await wait(300); await h.tap('#picGrid .tile'); await h.ready();
+    ok(await ink(h) === n, 'the drawing is gone with the photo'); ok(await h.page.locator('#under canvas').count() === 0, 'the photo is still there'); await h.drag([[400, 400], [450, 420], [500, 400]]); ok(await ink(h) > n, 'cannot go on without the photo');
+    await photo(h, 800, 600); await h.page.evaluate(() => __colorfun.pickPhoto(photoFile)); ok(await h.page.locator('#under canvas').count() === 1, 'the photo cannot be chosen again');
+    await h.tap('[aria-label="color it"]'); await h.until(() => __colorfun.state.ready && __colorfun.game.kind === null); ok(await h.page.locator('#under canvas').count() === 0, 'the photo stays at the end'); await h.tapAt(600, 600); await wait(400); const f = await h.painted(); ok(f > 200000 && f < 600000, `does not fill well (${f})`);
+    await h.tap('#undoBtn'); await wait(1100); c = await colors(); ok(c.every(q => !q[1]), `something of the photo is stored: ${c}`);
+  });
+  await check('photo: a file that is not a picture, and leaving while it loads', async h => {
+    await h.page.evaluate(async () => { const warn = console.warn; console.warn = () => {}; __colorfun.setMode('learn'); await __colorfun.pickPhoto(new File(['hello'], 'x.jpg', { type: 'image/jpeg' })); console.warn = warn; }); ok(await h.page.evaluate(() => document.querySelector('.screen.active').id) === 'home', 'opens something');
+    await photo(h); await h.page.evaluate(() => { __colorfun.pickPhoto(photoFile); document.querySelector('[aria-label="Cat"]').click(); }); await wait(1500); ok(await h.page.evaluate(() => __colorfun.state.pic.drawing.subject) === 'cat', 'the photo opens over another drawing');
+  });
+
   // ----- when saving or reading goes wrong. The faults are put into the browser's own storage functions. -----
   const faults = h => h.page.evaluate(() => {
     const D = IDBDatabase.prototype, S = IDBObjectStore.prototype, real = { tx: D.transaction, get: S.get, put: S.put };
@@ -190,6 +285,20 @@ async function run([name, fn, options]) {
     await h.tap('button[aria-label="New monster"]'); await wait(900); ok(await h.page.locator('.go:visible').count() === 1, 'no new monster can be made'); await h.tap('.dice'); await wait(300);
     ok(await h.page.evaluate(() => stored('monster-list')) === list, 'the list was overwritten');
     await h.page.evaluate(() => { fault.read = 0; }); await h.tap('.dice'); await wait(300); await h.tap('#backBtn'); await wait(500); ok(await h.page.locator('#packGrid .tile').count() === 3, 'not both monsters are on the shelf');
+  });
+  await check('storage: a full device while drawing', async h => {
+    await faults(h); await h.lesson('apple'); await h.page.evaluate(() => { fault.full = true; }); await h.trace(); await wait(1300); const n = await ink(h); await h.tap('#backBtn'); await wait(800);
+    await h.page.evaluate(() => { fault.full = false; }); await h.lesson('sun'); await h.trace(); await wait(1500); await h.page.reload(); await h.until(() => window.__colorfun); await h.page.evaluate(() => __colorfun.setMode('learn')); await wait(300); await h.tap('[aria-label="My drawings"]'); await wait(400);
+    ok(await h.page.locator('#picGrid .tile').count() === 2, 'not both drawings are on the shelf'); await h.page.locator('#picGrid .tile').nth(1).tap(); await h.ready(); ok(await ink(h) === n, 'the lines were not saved once there was room again');
+  });
+  await check('storage: finishing a drawing on a full device', async h => {
+    await faults(h); await h.lesson('apple', 3); await h.page.evaluate(() => { fault.full = true; }); await h.drag([[250, 300], [750, 300], [750, 750], [250, 750], [250, 320]]); await h.tap('[aria-label="color it"]'); await h.until(() => __colorfun.state.ready && __colorfun.game.kind === null);
+    await h.tapAt(400, 650); await wait(400); const f = await h.painted(); ok(f > 200000 && f < 800000, `does not fill well (${f})`);
+  });
+  await check('storage: lines that cannot be read are not saved over', async h => {
+    await faults(h); await h.lesson('apple'); await h.trace(); await wait(1300); const n = await ink(h), key = await h.page.evaluate(() => `learn:${__colorfun.state.pic.id}:ink`); await h.tap('#backBtn'); await wait(500); const size = await h.page.evaluate(k => stored(k), key); ok(size > 500, 'not saved');
+    await h.page.evaluate(k => { fault.key = k; fault.read = 1e9; }, key); await h.tap('[aria-label="My drawings"]'); await wait(300); await h.tap('#picGrid .tile'); await h.ready(); await h.drag([[100, 100], [200, 150], [300, 100]]); await wait(1300); await h.tap('#backBtn'); await wait(500); ok(await h.page.evaluate(k => stored(k), key) === size, 'the saved lines were overwritten');
+    await h.page.evaluate(() => { fault.read = 0; }); await h.tap('#picGrid .tile'); await h.ready(); ok(await ink(h) === n, 'the saved lines are gone');
   });
   await check('storage: nothing works at all', async h => {
     await h.page.evaluate(() => { IDBDatabase.prototype.transaction = function () { return { objectStore: () => ({ get: () => ({}), put: () => ({}), delete: () => ({}) }), abort() {} }; }; });   // never answers

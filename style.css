@@ -228,6 +228,37 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
 .piececount i { display: grid; gap: 3px; width: 34px; height: 34px; }
 .piececount b { background: var(--accent); border-radius: 3px; }
 
+
+/* learn to draw */
+#under { position: absolute; inset: 0; pointer-events: none; }
+#under svg, .card svg, .bigcard svg { width: 100%; height: 100%; display: block; }
+#under .new > *, .card .new > *, .bigcard .new > * { transition: stroke .6s, fill .6s; }
+#under canvas.faded, .card canvas, .bigcard canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+#under canvas.faded { opacity: .45; }
+.card { position: relative; width: min(24vw, 270px); aspect-ratio: 1; padding: 8px; background: #fff; border-radius: 22px; box-shadow: var(--shadow); overflow: hidden; }
+.card canvas { padding: 8px; }
+.bigcard { position: absolute; inset: 0; background: #fff; }
+.colors.example { display: flex; }
+.levels.learn .next { background: #43a047; }
+.levels.learn .tool { padding: 4px; }
+.levels.learn .tool svg { width: auto; height: 100%; max-width: 100%; display: block; }
+.levels.learn .off { opacity: .35; }
+.level-row { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; margin: 6px 4px -4px; }
+.level-row::after { content: ''; flex: 1; height: 4px; border-radius: 2px; background: currentColor; opacity: .35; }
+.level-row i, .steps i { display: block; border-radius: 50%; background: currentColor; }
+.level-row i { width: 22px; height: 22px; }
+.level-0 { color: #43a047; } .level-1 { color: #fb8c00; } .level-2 { color: #e53935; }
+.tile.lesson { border-color: currentColor; gap: 4px; }
+.steps { display: flex; gap: 5px; justify-content: center; height: 14px; }
+.steps i { width: 11px; height: 11px; }
+.tile.own { border-color: #b39ddb; background: #faf7ff; }
+.tile.own .thumb { background: none; aspect-ratio: auto; height: 128px; }
+.own-row { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.levels.learn .apart { margin-top: 16px; }
+.tile:disabled { opacity: .4; }
+#picGrid .tile { position: relative; }
+.badge { position: absolute; right: 8px; top: 8px; z-index: 1; width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-size: 26px; background: #fff3e0; box-shadow: var(--shadow); }
+
 @media (max-width: 560px) { .mode { flex-direction: column; gap: 0; font-size: 13px; border-radius: 20px; padding: 6px 2px; } .mode .emoji { font-size: 28px; } }
 /* after the rules above, so they win */
 @media (orientation: portrait) {
@@ -238,5 +269,7 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
   .levels .tool { width: min(76px, 10.4vw); }
   .levels.builder .tool { width: clamp(44px, (100vw - 24px - (var(--n) - 1) * 6px) / var(--n), 76px); }
   .levels .level { width: min(90px, 18vw); }
+  .card { width: min(30vw, 24vh); }
+  .levels.learn .apart { margin: 0 0 0 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .swatch.nope, .made.jump { animation: none; } }

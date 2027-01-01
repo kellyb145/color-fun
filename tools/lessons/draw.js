@@ -5,7 +5,7 @@ const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
 // circle or ellipse (or a part of one: from and to in degrees, 0 is right, 90 is down), turned by rot degrees
 const E = (x, y, rx, ry = rx, { from = -90, to = from + 360, rot = 0 } = {}) => {
-  const n = Math.max(8, Math.ceil(Math.abs(to - from) / 360 * 90)), q = rot * Math.PI / 180, pts = [];
+  const n = Math.max(8, Math.ceil(Math.abs(to - from) / 360 * 120)), q = rot * Math.PI / 180, pts = [];
   for (let i = 0; i <= n; i++) { const a = (from + (to - from) * i / n) * Math.PI / 180, u = rx * Math.cos(a), v = ry * Math.sin(a); pts.push([x + u * Math.cos(q) - v * Math.sin(q), y + u * Math.sin(q) + v * Math.cos(q)]); }
   return { pts, closed: Math.abs(to - from) >= 360 };
 };
@@ -88,7 +88,7 @@ const build = (id, steps) => {
       if (!q.hidden) {
         const cover = q.behind ? [...solids, ...q.also.map(a => a.pts)].filter(s => !q.room || s !== q.room.pts) : [];
         for (const r of q.room || cover.length ? keep(q.pts, p => !cover.some(s => isIn(s, p)) && (!q.room || isIn(q.room.pts, p)), q.closed) : [q.pts]) {
-          const line = thin(r, 0.5).map(p => p.map(v => Math.round(v * 2) / 2)); lines.push(line);
+          const line = thin(r, 0.2).map(p => p.map(v => Math.round(v * 5) / 5)); lines.push(line);
           if (line.some(p => p.some(v => v < 30 || v > 970))) wrong.push(`${id} step ${n + 1}: too close to the edge`);
         }
         if (q.closed && !q.behind) { const under = drawn.filter(d => fine(d.pts).filter(p => isIn(q.pts, p)).length > 6); if (under.length) wrong.push(`${id} step ${n + 1}: a shape lies on top of an earlier line`); }
