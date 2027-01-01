@@ -25,7 +25,7 @@ export function showStep(where, lesson, n, look, play = true) {
     if (e.tagName === 'circle') return { e, x: +e.getAttribute('cx'), y: +e.getAttribute('cy'), r: +e.getAttribute('r'), len: 120 };
     const pts = e.getAttribute('points').split(' ').map(p => p.split(',').map(Number)), sum = [0];
     for (let i = 1; i < pts.length; i++) sum.push(sum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-    return { e, pts, sum, len: sum.at(-1) };
+    return { e, pts, sum, len: sum[sum.length - 1] };
   });
   const LIFT = 130, total = parts.reduce((t, p) => t + p.len, 0), speed = Math.max(0.5, total / 6000);      // units in a millisecond; a step never takes much longer than 6 seconds
   parts.forEach(p => { p.e.style.visibility = 'hidden'; p.ms = Math.max(160, p.len / speed); });

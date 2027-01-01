@@ -111,7 +111,7 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
   .colors { grid-template-columns: repeat(3, 34px); gap: 5px; }
   .swatch { width: 34px; height: 34px; border-radius: 10px; }
   .size { width: 28px; height: 28px; }
-  .levels .tool { height: 34px; } .thing, .go { height: 44px; } .thing { width: 44px; }
+  .levels .tool { height: 34px; } .levels.builder { gap: 3px; } .thing, .go { height: 44px; } .thing { width: 44px; }
   .colors.finding, .colors.choices { grid-template-columns: repeat(3, 44px); gap: 5px; }
   .level { font-size: 15px; }
 }

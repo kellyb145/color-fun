@@ -190,6 +190,17 @@ async function run([name, fn, options]) {
     ok(await h.page.evaluate(() => __colorfun.state.pic.drawing.step) === 6, 'the steps got mixed up'); await h.tap('#backBtn'); await wait(600); await h.tap('[aria-label="My drawings"]'); await wait(400); ok(await h.page.locator('#picGrid .tile').count() === 1, 'more than one drawing was made');
     await h.page.evaluate(() => { const t = document.querySelector('#picGrid .tile'); t.click(); document.querySelector('#backBtn').click(); }); await wait(700); ok(await h.page.evaluate(() => document.querySelector('.screen.active').id) === 'pack', 'a picture opens after leaving');
   });
+  await check('draw: undo after starting over, and back goes where the child came from', async h => {
+    await h.lesson('cat', 3); await h.trace(); const n = await ink(h); await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(200); ok(await h.page.evaluate(() => __colorfun.state.pic.drawing.step) === 1 && await ink(h) === 0, 'does not start over');
+    await h.tap('#undoBtn'); await wait(200); ok(await ink(h) === n && await h.page.evaluate(() => __colorfun.state.pic.drawing.step) === 3, 'undo does not bring back the lines with their step'); await h.tap('#backBtn'); await wait(700);
+    await h.tap('[aria-label="My drawings"]'); await wait(300); await h.tap('#pack [data-go=home]'); await wait(300); await h.tap('[aria-label="Apple"]'); await h.ready(); await h.tap('#backBtn'); await wait(400); ok(await h.page.evaluate(() => document.querySelector('.screen.active').id) === 'home', 'back goes to the shelf instead of the lessons');
+  });
+  await check('draw: works on the first iPadOS of the oldest iPad', async h => {      // no Array.at before iPadOS 15.4
+    await h.page.evaluate(() => { delete Array.prototype.at; delete String.prototype.at; delete Object.hasOwn; delete Array.prototype.findLast; window.structuredClone = undefined; });
+    await h.page.evaluate(() => { __colorfun.setMode('learn'); return __colorfun.newDrawing('apple'); }); ok(await h.page.evaluate(() => __colorfun.state.ready), 'a lesson does not open'); await h.trace(); await h.tap('.next'); await h.tap('.next'); await h.tap('[aria-label="color it"]'); await h.ready(); await h.tapAt(500, 700); await wait(400); ok(await h.painted() > 1e5, 'cannot be colored');
+    await h.page.evaluate(() => { __colorfun.setMode('robot'); return __colorfun.openMade({ id: 'robot-1', type: 'robot', parts: { head: 0, eyes: 0, mouth: 0, top: 0, body: 0, panel: 0, arms: 0, legs: 0 } }); }); await h.tap('#danceBtn'); await h.until(() => document.querySelector('#board.dancing'));
+    await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(300); ok(await h.page.locator('.go:visible').count() === 1 && await h.page.locator('#board.dancing').count() === 0, 'the robot dances on in the builder');
+  });
   await check('draw: put away during a line', async h => {
     await h.lesson('apple'); const cdp = await h.page.context().newCDPSession(h.page), [x, y] = await h.at(300, 300), t = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
     await t('touchStart', x, y); await t('touchMove', x + 60, y + 20); await wait(60); await h.page.evaluate(() => window.dispatchEvent(new Event('pagehide'))); await wait(900); await h.page.reload(); await h.until(() => window.__colorfun);
@@ -294,6 +305,16 @@ async function run([name, fn, options]) {
   await check('storage: finishing a drawing on a full device', async h => {
     await faults(h); await h.lesson('apple', 3); await h.page.evaluate(() => { fault.full = true; }); await h.drag([[250, 300], [750, 300], [750, 750], [250, 750], [250, 320]]); await h.tap('[aria-label="color it"]'); await h.until(() => __colorfun.state.ready && __colorfun.game.kind === null);
     await h.tapAt(400, 650); await wait(400); const f = await h.painted(); ok(f > 200000 && f < 800000, `does not fill well (${f})`);
+  });
+  await check('storage: the list of drawings cannot be read for a moment', async h => {
+    await faults(h); await h.page.evaluate(() => { fault.key = 'drawing-list'; fault.read = 1e9; }); await h.lesson('apple'); await h.trace(); await wait(1300); await h.page.evaluate(() => { fault.read = 0; }); await wait(2000); await h.tap('#backBtn'); await wait(700);
+    await h.tap('[aria-label="My drawings"]'); await wait(400); ok(await h.page.locator('#picGrid .tile').count() === 1, 'the drawing is not on the shelf');
+  });
+  await check('storage: damaged lines, and starting over', async h => {
+    await h.lesson('apple'); await h.trace(); await wait(1300); await h.tap('#backBtn'); await wait(600);
+    await h.page.evaluate(async () => { const d = await new Promise(r => { const q = indexedDB.open('colorfun'); q.onsuccess = () => r(q.result); }), s = d.transaction('paint', 'readwrite').objectStore('paint'), k = await new Promise(r => { const q = s.getAllKeys(); q.onsuccess = () => r(q.result.find(k => /:ink$/.test(k))); }); await new Promise(r => { const q = s.put(new Blob(['no picture']), k); q.onsuccess = r; }); d.close(); });
+    await h.tap('[aria-label="My drawings"]'); await wait(300); await h.tap('#picGrid .tile'); await h.ready(); await h.trace(); await h.tap('#trashBtn'); await h.tap('#confirmYes'); await wait(200); await h.trace(); const n = await ink(h); ok(n > 1000, 'no line'); await wait(1300); await h.tap('#backBtn'); await wait(700);
+    await h.tap('#picGrid .tile'); await h.ready(); ok(await ink(h) === n, 'the new lines are gone');
   });
   await check('storage: lines that cannot be read are not saved over', async h => {
     await faults(h); await h.lesson('apple'); await h.trace(); await wait(1300); const n = await ink(h), key = await h.page.evaluate(() => `learn:${__colorfun.state.pic.id}:ink`); await h.tap('#backBtn'); await wait(500); const size = await h.page.evaluate(k => stored(k), key); ok(size > 500, 'not saved');

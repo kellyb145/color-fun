@@ -338,6 +338,7 @@ function undo() {
   if (!u) return;
   if (u.img) { state.undoBytes -= u.img.data.length; pctx.putImageData(u.img, u.x, u.y); }
   if (u.stickers) { state.stickers = JSON.parse(u.stickers); renderStickers(); saveStickers(); }
+  if (u.step && game.kind === 'learn') { const d = state.pic.drawing; d.step = u.step; keepDrawing(d); showLesson(false); }
   updateUndoBtn(); scheduleSave(); pop(330);
 }
 function updateUndoBtn() { $('#undoBtn').classList.toggle('off', !state.undo.length); }
@@ -591,10 +592,11 @@ function buildToolbar() {
   $('#confirmYes').onclick = () => {
     $('#confirm').classList.remove('show');
     if (!state.ready) return;
-    if (finishFill) finishFill();
+    if (stopDance) stopDance();
+    settle();
+    if (state.unread.broken) state.unread.paint = false;      // starting over is the way out of a broken picture
     if (game.kind === 'builder') { removeMade(); return; }
     if (game.kind === 'learn') { startDrawingOver(); return; }
-    if (state.unread.broken) state.unread.paint = false;      // starting over is the way out of a broken picture
     const before = stickerText();
     state.stickers = []; renderStickers(); saveStickers();
     if (GAMES.includes(mode)) { pctx.clearRect(0, 0, SIZE, SIZE); scheduleSave(); flushSave(); db.del('paint', `${saveKey(state.pic.id)}:done`); stopGame(); startGame(); pop(250); return; }
@@ -703,7 +705,7 @@ function flushSave() {
   if (!state.saveTimer || !state.pic) return;
   clearTimeout(state.saveTimer); state.saveTimer = 0;
   const id = saveKey(state.pic.id), slot = state.slot, drawing = state.pic.drawing;
-  if (drawing && !drawing.kept) { drawing.kept = true; keepDrawing(drawing); }      // a drawing goes on the shelf with its first line
+  if (drawing && !drawing.kept) addDrawing(drawing);      // a drawing goes on the shelf with its first line
   const unread = state.unread; let thumb;
   try { const small = composite(320); thumb = small.toDataURL('image/jpeg', 0.8); small.width = 0; } catch (e) { console.warn('thumbnail', e); }   // the picture itself still counts
   if (thumb && !unread.paint) db.put('thumbs', id, thumb);
@@ -1413,7 +1415,7 @@ function showMade(jump) {
 }
 const removeMade = () => removeEntry(state.pic.made, makerOf(state.pic.made).list);
 async function removeEntry(m, name) {
-  const key = saveKey(m.id), me = opening; m.gone = true;
+  const key = saveKey(m.id), me = opening; m.gone = true; if (tracing && tracing.id === m.id) dropPhoto();
   clearTimeout(state.saveTimer); state.saveTimer = 0;
   if (await changeList(name, list => list.filter(q => q.id !== m.id))) {
     await saving.get(key); await saving.get(state.slot);
@@ -1429,6 +1431,9 @@ async function removeEntry(m, name) {
 const DRAWINGS = 'drawing-list';
 const lessonOf = d => LESSONS.find(l => l.id === d.subject);
 const keepDrawing = ({ id, subject, photo, step, help, done, ...d }) => keepIn(DRAWINGS, { id, gone: d.gone }, { id, subject, photo, step, help, done });
+// Puts a new drawing on the shelf; when the list cannot be read right now, tries again a little later.
+const addDrawing = (d, tries = 5) => { d.kept = true; return keepDrawing(d).then(ok => { if (ok || d.gone) return; d.kept = false; if (tries) setTimeout(() => { if (!d.kept && !d.gone) addDrawing(d, tries - 1); }, 1500); }); };
+const dropPhoto = () => { if (tracing) tracing.picture.width = 0; tracing = null; };
 const drawingPic = (d, ink) => ({ id: d.id, title: 'Drawing', drawing: d, ink });
 let fromGallery = false, tracing = null;
 let help = 'trace'; try { if (localStorage.getItem('colorfun-help') === 'copy') help = 'copy'; } catch (e) {}
@@ -1466,7 +1471,7 @@ async function openGallery(back = false) {
   show('pack'); $('#pack').scrollTop = top;
 }
 // a name that was never used before, so nothing of an older drawing can turn up in a new one
-const newDrawing = (subject, more) => { pop(620); return openDrawing({ id: `drawing-${Date.now()}`, subject, step: 1, help, ...more }); };
+const newDrawing = (subject, more) => { pop(620); fromGallery = false; return openDrawing({ id: `drawing-${Date.now()}`, subject, step: 1, help, ...more }); };
 function openDrawing(d) { currentPack = null; return openPicture(drawingPic(d)); }
 // Lines of a finished drawing become its outline. True when they are saved but cannot be read now.
 async function loadInk(pic, still) {
@@ -1528,7 +1533,7 @@ async function finishDrawing() {
   settle(); flushSave();
   const ink = canvas(); ink.getContext('2d').drawImage(paint, 0, 0);
   d.done = true; if (d.kept) keepDrawing(d);
-  tracing = null; state.tool = 'fill'; pop(880);
+  dropPhoto(); state.tool = 'fill'; pop(880);
   const pic = drawingPic(d, ink); await openPicture(pic);
   if (state.pic === pic && state.ready) celebrate();
 }
@@ -1538,7 +1543,7 @@ function startDrawingOver() {
   const d = state.pic.drawing, px = pctx.getImageData(0, 0, SIZE, SIZE).data; let empty = true;
   for (let i = 3; i < px.length; i += 4) if (px[i]) { empty = false; break; }
   if (empty) { removeEntry(d, DRAWINGS); return; }
-  pushUndo(0, 0, SIZE, SIZE); pctx.clearRect(0, 0, SIZE, SIZE);
+  pushUndo(0, 0, SIZE, SIZE); state.undo[state.undo.length - 1].step = d.step; pctx.clearRect(0, 0, SIZE, SIZE);
   d.step = 1; keepDrawing(d); scheduleSave(); pop(250); showLesson();
 }
 $('#photoInput').onchange = e => { const file = e.target.files[0]; e.target.value = ''; if (file) usePhoto(file); };
@@ -1547,9 +1552,8 @@ async function usePhoto(file) {
   try { picture = await loadPhoto(file); } catch (e) { console.warn('photo', e); pop(200); return; }
   if (me !== opening || mode !== 'learn' || (pic && game.kind !== 'learn')) { picture.width = 0; return; }      // the child has gone somewhere else
   const d = pic ? pic.drawing : { id: `drawing-${Date.now()}`, photo: true, step: 1, help: 'trace' };
-  if (tracing) tracing.picture.width = 0;
-  tracing = { id: d.id, picture };
-  if (pic) { pop(620); showLesson(); } else { pop(620); return openDrawing(d); }
+  dropPhoto(); tracing = { id: d.id, picture };
+  if (pic) { pop(620); showLesson(); } else { pop(620); fromGallery = false; return openDrawing(d); }
 }
 
 // ----- the picture dances -----
