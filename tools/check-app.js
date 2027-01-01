@@ -1,12 +1,14 @@
-// Plays the app like a child would, with real touches, and checks what happens. About a minute.
+// Plays the app like a child would, with real touches, and checks what happens. Four checks at a time, each in its own
+// browser; about a minute and a half. AT_ONCE=1 runs them one by one, for a slow computer.
 // Usage: NODE_PATH=... node tools/check-app.js [part of a check's name]
 const { openApp } = require('./lib/app.js');
 const only = process.argv[2]; let bad = 0;
 const ok = (c, what) => { if (!c) throw new Error(what); };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-async function check(name, fn, options) {
-  if (only && !name.includes(only)) return;
+const queue = [];
+const check = (name, fn, options) => { if (!only || name.includes(only)) queue.push([name, fn, options]); };
+async function run([name, fn, options]) {
   const app = await openApp(options), { page } = app, t0 = Date.now();
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
@@ -41,7 +43,7 @@ async function check(name, fn, options) {
       for (let i = 0; i < n; i++) { await h.page.locator('#levels .level').nth(i).tap(); await wait(400); await sizes(`${m} level ${i + 1}`); }
     }
     await h.open('mirror', 'draw-1'); await sizes('mirror');
-    await h.page.evaluate(() => __colorfun.openMonster({ id: 'monster-1', parts: { body: 1, eyes: 1, mouth: 1, top: 1, arms: 1, legs: 1, tummy: 1 }, building: true })); await wait(300);
+    await h.page.evaluate(() => __colorfun.openMade({ id: 'monster-1', parts: { body: 1, eyes: 1, mouth: 1, top: 1, arms: 1, legs: 1, tummy: 1 }, building: true })); await wait(300);
     for (let i = 1; i <= 7; i++) { await h.page.locator('#levels .part').nth(i - 1).tap(); await sizes(`monster part ${i}`); }
   }, { viewport: { width: w, height: hgt } });
 
@@ -237,5 +239,7 @@ async function check(name, fn, options) {
     }
     await h.page.evaluate(() => { document.querySelector('#backBtn').click(); window.sounds = 0; }); ok(await h.page.evaluate(() => __colorfun.game.items.every(t => t.done)), 'not finished'); await wait(900); ok(await h.page.evaluate(() => sounds) === 0, 'the celebration still plays');
   });
+  const worker = async () => { while (queue.length) await run(queue.shift()); };
+  await Promise.all(Array.from({ length: +process.env.AT_ONCE || 4 }, worker));
   console.log(bad ? `${bad} checks went wrong` : 'all checks passed'); process.exitCode = bad ? 1 : 0;
 })();

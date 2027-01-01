@@ -1,13 +1,13 @@
 // Monster maker: every part is a small function that returns SVG. A body says where the other parts go,
 // so any combination fits together. White closed shapes with an 8px black outline, like all pictures.
-const K = 'fill="#000" stroke="none"', LINE = 'fill="none"';
-const p = (d, a = '') => `<path d="${d}" ${a}/>`;
-const c = (x, y, r, a = '') => `<circle cx="${x}" cy="${y}" r="${r}" ${a}/>`;
-const el = (x, y, rx, ry, a = '') => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" ${a}/>`;
-const at = (x, y, inner, s = 1, flip = false, rot = 0) => `<g transform="translate(${x} ${y}) scale(${flip ? -s : s} ${s}) rotate(${rot})">${inner}</g>`;
+export const K = 'fill="#000" stroke="none"', LINE = 'fill="none"';
+export const p = (d, a = '') => `<path d="${d}" ${a}/>`;
+export const c = (x, y, r, a = '') => `<circle cx="${x}" cy="${y}" r="${r}" ${a}/>`;
+export const el = (x, y, rx, ry, a = '') => `<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" ${a}/>`;
+export const at = (x, y, inner, s = 1, flip = false, rot = 0) => `<g transform="translate(${x} ${y}) scale(${flip ? -s : s} ${s}) rotate(${rot})">${inner}</g>`;
 // a bent sausage shape (arms, legs, stalks): wide black stroke with a narrower white one on top
-const tube = (d, w) => `<path d="${d}" fill="none" stroke-width="${w + 16}"/><path d="${d}" fill="none" stroke="#fff" stroke-width="${w}"/>`;
-const ball = (x, y, r, look = 0) => c(x, y, r) + c(x + look, y + r * 0.08, r * 0.5, K) + c(x + look + r * 0.18, y - r * 0.14, r * 0.17, 'fill="#fff" stroke="none"');
+export const tube = (d, w) => `<path d="${d}" fill="none" stroke-width="${w + 16}"/><path d="${d}" fill="none" stroke="#fff" stroke-width="${w}"/>`;
+export const ball = (x, y, r, look = 0) => c(x, y, r) + c(x + look, y + r * 0.08, r * 0.5, K) + c(x + look + r * 0.18, y - r * 0.14, r * 0.17, 'fill="#fff" stroke="none"');
 
 // scalloped or spiky ring, for fluffy bodies
 const ring = (cx, cy, rx, ry, n, out, spiky) => {
@@ -91,7 +91,7 @@ export const PARTS = [
   { key: 'body', n: BODIES.length }, { key: 'eyes', n: EYES.length }, { key: 'mouth', n: MOUTHS.length },
   { key: 'top', n: TOPS.length }, { key: 'arms', n: ARMS.length }, { key: 'legs', n: LEGS.length }, { key: 'tummy', n: TUMMIES.length },
 ];
-const svg = (inner, box = '0 0 1000 1000') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}"><g fill="#fff" stroke="#000" stroke-width="8" stroke-linejoin="round" stroke-linecap="round">${inner}</g></svg>`;
+export const svg = (inner, box = '0 0 1000 1000') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box}"><g fill="#fff" stroke="#000" stroke-width="8" stroke-linejoin="round" stroke-linecap="round">${inner}</g></svg>`;
 
 export function monsterSvg(m) {
   const b = BODIES[m.body] || BODIES[0], pick = (list, i) => list[i] || list[0];

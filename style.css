@@ -142,7 +142,7 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
 .big.no { background: #e53935; }
 
 /* mode picker on the home screen */
-.modes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 auto 18px; width: 100%; max-width: 900px; flex: none; }
+.modes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 0 auto 18px; width: 100%; max-width: 980px; flex: none; }
 .mode {
   display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 8px; border-radius: 999px;
   background: #fff; box-shadow: var(--shadow); font-weight: 800; font-size: 22px; color: #555;
@@ -210,9 +210,9 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
 .part { padding: 4px; }
 .dice { background: #ffe0b2; }
 .go { background: #a5d6a7; height: 76px; font-size: 42px; }
-.monster { width: 100%; height: 100%; }
-.monster svg { width: 100%; height: 100%; display: block; }
-.monster.jump { animation: jump .35s; transform-origin: 50% 90%; }
+.made { width: 100%; height: 100%; }
+.made svg { width: 100%; height: 100%; display: block; }
+.made.jump { animation: jump .35s; transform-origin: 50% 90%; }
 @keyframes jump { 0% { transform: scale(1.06, .9); } 45% { transform: scale(.96, 1.06) translateY(-2%); } 100% { transform: none; } }
 .dancing #stickers { visibility: hidden; }
 .plus { position: relative; }
@@ -236,6 +236,7 @@ button { font: inherit; border: 0; cursor: pointer; touch-action: manipulation; 
   .go { height: min(76px, 13vw); font-size: min(42px, 7vw); }
   .thing { width: 100%; height: auto; aspect-ratio: 1; }
   .levels .tool { width: min(76px, 10.4vw); }
+  .levels.builder .tool { width: clamp(44px, (100vw - 24px - (var(--n) - 1) * 6px) / var(--n), 76px); }
   .levels .level { width: min(90px, 18vw); }
 }
-@media (prefers-reduced-motion: reduce) { .swatch.nope, .monster.jump { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .swatch.nope, .made.jump { animation: none; } }

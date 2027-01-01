@@ -3,6 +3,8 @@ import EXTRAS from './art/extras/index.js';
 import { PARTS, monsterSvg, partSvg, randomMonster } from './monster.js';
 import { LEVELS as FIND_LEVELS, hide, drawThing, thingSvg } from './find.js';
 import { dance } from './dance.js';
+import { ROBOT_PARTS, robotSvg, robotPartSvg, randomRobot } from './robot.js';
+import { robotDance } from './robot-dance.js';
 
 // ---------- constants ----------
 const SIZE = 1536;               // internal canvas resolution (square)
@@ -131,6 +133,7 @@ const MODES = [
   { id: 'dots', icon: '⭐', title: 'Dots' },
   { id: 'find', icon: '🔍', title: 'Find' },
   { id: 'monster', icon: '👾', title: 'Monsters' },
+  { id: 'robot', icon: '🤖', title: 'Robots' },
   { id: 'scratch', icon: '🪄', title: 'Scratch' },
   { id: 'mirror', icon: '🦋', title: 'Mirror' },
   { id: 'puzzle', icon: '🧩', title: 'Puzzle' },
@@ -143,7 +146,7 @@ if (!MODES.some(m => m.id === mode)) mode = 'color';
 // Pictures a mode can use: numbers needs color hints or regions, dots needs a dot path.
 function picturesFor(pack) {
   if (mode === 'color') return pack.pictures;
-  if (mode === 'monster') return [];
+  if (MAKERS[mode]) return [];
   if (mode === 'mirror') return pack.id === 'draw' ? pack.pictures : [];
   if (pack.id === 'draw') return [];
   if (mode === 'dots') return pack.pictures.filter(p => EXTRAS[p.id] && EXTRAS[p.id].dots && EXTRAS[p.id].dots.length > 2);
@@ -167,7 +170,7 @@ function renderModes() {
 function renderHome() {
   renderModes();
   const grid = $('#packGrid'); grid.innerHTML = '';
-  if (mode === 'monster') { renderMonsters(grid); return; }
+  if (MAKERS[mode]) { renderShelf(grid); return; }
   const packs = [...PACKS].sort((a, b) => inSeason(b) - inSeason(a)).filter(p => picturesFor(p).length);
   for (const pack of packs) {
     const t = el('button', 'tile' + (inSeason(pack) ? ' season' : ''));
@@ -578,7 +581,7 @@ function buildToolbar() {
     $('#confirm').classList.remove('show');
     if (!state.ready) return;
     if (finishFill) finishFill();
-    if (game.kind === 'monster') { removeMonster(); return; }
+    if (game.kind === 'builder') { removeMade(); return; }
     if (state.unread.broken) state.unread.paint = false;      // starting over is the way out of a broken picture
     const before = stickerText();
     state.stickers = []; renderStickers(); saveStickers();
@@ -587,7 +590,7 @@ function buildToolbar() {
     state.undo[state.undo.length - 1].stickers = before;
     pctx.clearRect(0, 0, SIZE, SIZE);
     scheduleSave(); pop(250);
-    if (state.pic.monster) { state.undo = []; state.undoBytes = 0; updateUndoBtn(); flushSave(); startBuilder(); }   // back to choosing parts
+    if (state.pic.made) { state.undo = []; state.undoBytes = 0; updateUndoBtn(); flushSave(); startBuilder(); }   // back to choosing parts
   };
   setupHoldToSave();
   refreshToolbar();
@@ -614,12 +617,12 @@ function buildPalette(list, numbered = false) {
 function setControls(kind) {
   const levels = LEVEL_BUTTONS[kind];
   $('#tools').hidden = kind !== 'color';
-  $('#levels').hidden = !levels && kind !== 'monster';
-  $('#stickerBtn').hidden = ['puzzle', 'find', 'monster'].includes(kind);
+  $('#levels').hidden = !levels && kind !== 'builder';
+  $('#stickerBtn').hidden = ['puzzle', 'find', 'builder'].includes(kind);
   $('#danceBtn').hidden = kind !== 'color';
-  $('#saveBtn').hidden = kind === 'monster';
+  $('#saveBtn').hidden = kind === 'builder';
   $('#trashBtn').hidden = kind === 'find' || kind === 'puzzle';
-  $('#colors').hidden = !['color', 'number', 'find', 'monster'].includes(kind);
+  $('#colors').hidden = !['color', 'number', 'find', 'builder'].includes(kind);
   $('#undoBtn').hidden = kind !== 'color';
   $('#linesBtn').hidden = kind !== 'color';
   if (kind === 'color' && $('#colors').className !== 'bar colors') { buildPalette(COLORS); if (!COLORS.includes(state.color)) state.color = COLORS[0]; }
@@ -1315,72 +1318,84 @@ function findDown(p) {
   animate(450, k => { s.pop = Math.max(1, 34 / s.size * 2) * (1 + 0.7 * Math.sin(k * Math.PI)); drawFind(); if (k === 1 && !left) celebrate(); });
 }
 
-// ----- monster maker: choose parts, then color the monster like any other picture -----
-const MONSTERS = 'monster-list';
-// null when the list could not be read: then it is not saved either
-const loadMonsters = async () => { const r = await db.read('paint', MONSTERS); try { return r.ok ? JSON.parse(r.value || '[]') : null; } catch (e) { return null; } };
-let listJob = Promise.resolve();       // changes to the list wait for each other
-const changeMonsters = fn => listJob = listJob.then(async () => { const list = await loadMonsters(), next = list && fn(list); if (next) await db.put('paint', MONSTERS, JSON.stringify(next)); return !!list; });
-const monsterPic = m => ({ id: m.id, title: 'Monster', svg: monsterSvg(m.parts), monster: m });
-async function renderMonsters(grid) {
-  const list = await loadMonsters() || [];
-  if (mode !== 'monster') return;
+// ----- monster and robot maker: choose parts, then color it like any other picture -----
+// What the child made is kept in a list, { id, parts, building }, newest first. Robots also carry type: 'robot';
+// an entry without a type is a monster, as they have always been saved.
+const MAKERS = {
+  monster: { title: 'Monster', list: 'monster-list', parts: PARTS, svg: monsterSvg, random: randomMonster, button: (key, i, m) => partSvg(key, i, m.parts.body),
+    sample: { body: 0, eyes: 0, mouth: 0, top: 1, arms: 0, legs: 0, tummy: 1 }, none: ['top', 'tummy'], first: 'body' },      // none: choice 0 is "nothing"
+  robot: { title: 'Robot', list: 'robot-list', parts: ROBOT_PARTS, svg: robotSvg, random: randomRobot, button: robotPartSvg,
+    sample: { head: 0, eyes: 0, mouth: 1, top: 0, body: 0, panel: 2, arms: 1, legs: 0 }, none: [], first: 'head', type: 'robot' },
+};
+const kindOf = m => MAKERS[m.type] ? m.type : 'monster', makerOf = m => MAKERS[kindOf(m)];
+// null when a list could not be read: then it is not saved either
+const loadList = async name => { const r = await db.read('paint', name); try { return r.ok ? JSON.parse(r.value || '[]') : null; } catch (e) { return null; } };
+let listJob = Promise.resolve();       // changes to the lists wait for each other
+const changeList = (name, fn) => listJob = listJob.then(async () => { const list = await loadList(name), next = list && fn(list); if (next) await db.put('paint', name, JSON.stringify(next)); return !!list; });
+const keepIn = (name, m, entry) => changeList(name, list => m.gone ? null : list.some(q => q.id === m.id) ? list.map(q => q.id === m.id ? entry : q) : [entry, ...list]);
+const madePic = m => ({ id: m.id, title: makerOf(m).title, svg: makerOf(m).svg(m.parts), made: m });
+async function renderShelf(grid) {
+  const kind = mode, maker = MAKERS[kind], list = await loadList(maker.list) || [];
+  if (mode !== kind) return;
   grid.innerHTML = '';
-  const add = el('button', 'tile', `<div class="thumb plus">${monsterSvg({ body: 0, eyes: 0, mouth: 0, top: 1, arms: 0, legs: 0, tummy: 1 })}<b>+</b></div>`);
-  add.setAttribute('aria-label', 'New monster'); add.onclick = async () => {
+  const add = el('button', 'tile', `<div class="thumb plus">${maker.svg(maker.sample)}<b>+</b></div>`);
+  add.setAttribute('aria-label', `New ${kind}`); add.onclick = async () => {
     if (add.disabled) return; add.disabled = true;
-    const me = opening, here = () => mode === 'monster' && me === opening, m = { id: `monster-${Date.now()}`, parts: randomMonster(), building: true };   // this id when the list cannot be read
-    await changeMonsters(now => { if (!here()) return null; m.id = `monster-${1 + now.reduce((n, q) => Math.max(n, +q.id.slice(8)), 0)}`; return [m, ...now]; });
+    const me = opening, here = () => mode === kind && me === opening, m = { id: `${kind}-${Date.now()}`, parts: maker.random(), building: true };   // this id when the list cannot be read
+    if (maker.type) m.type = maker.type;
+    await changeList(maker.list, now => { if (!here()) return null; m.id = `${kind}-${1 + now.reduce((n, q) => Math.max(n, +q.id.slice(kind.length + 1)), 0)}`; return [m, ...now]; });
     if (!here()) return;              // the child has already gone somewhere else
-    pop(700); openMonster(m);
+    pop(700); openMade(m);
   };
   grid.append(add);
   for (const m of list) {
-    const t = el('button', 'tile'), th = el('div', 'thumb', monsterSvg(m.parts));
-    t.setAttribute('aria-label', 'Monster'); t.append(th); t.onclick = () => openMonster(m); grid.append(t);
-    const key = `monster:${m.id}`;
+    const t = el('button', 'tile'), th = el('div', 'thumb', maker.svg(m.parts));
+    t.setAttribute('aria-label', maker.title); t.append(th); t.onclick = () => openMade(m); grid.append(t);
+    const key = `${kind}:${m.id}`;
     if (!m.building) Promise.resolve(saving.get(key)).then(() => db.get('thumbs', key)).then(url => { if (url) th.innerHTML = `<img src="${url}" alt="">`; });
   }
 }
-async function openMonster(m) {
+async function openMade(m) {
   currentPack = null;
-  await openPicture(monsterPic(m));
-  if (m.building && state.pic.monster === m && state.ready) startBuilder();
+  await openPicture(madePic(m));
+  if (m.building && state.pic.made === m && state.ready) startBuilder();
 }
-const keepMonster = m => changeMonsters(list => { if (m.gone) return null; const now = { id: m.id, parts: m.parts, building: m.building }; return list.some(q => q.id === m.id) ? list.map(q => q.id === m.id ? now : q) : [now, ...list]; });
-let partTab = 'body';
+const keepMade = m => { const entry = { id: m.id, parts: m.parts, building: m.building }; if (m.type) entry.type = m.type; return keepIn(makerOf(m).list, m, entry); };
+const partTab = Object.fromEntries(Object.entries(MAKERS).map(([kind, q]) => [kind, q.first]));
 function startBuilder() {
-  const m = state.pic.monster;
-  game.kind = 'monster'; m.building = true; keepMonster(m);
-  setControls('monster'); drawBuilder(); showMonster();
+  const m = state.pic.made;
+  game.kind = 'builder'; m.building = true; keepMade(m);
+  setControls('builder'); drawBuilder(); showMade();
 }
 function drawBuilder() {
-  const m = state.pic.monster, bar = $('#levels'), choices = $('#colors');
-  bar.innerHTML = ''; bar.className = 'bar levels monster';
+  const m = state.pic.made, kind = kindOf(m), maker = MAKERS[kind], bar = $('#levels'), choices = $('#colors');
+  bar.innerHTML = ''; bar.className = 'bar levels builder'; bar.style.setProperty('--n', maker.parts.length + 2);
   const button = (parent, cls, html, name, fn) => { const b = el('button', cls, html); b.setAttribute('aria-label', name); b.onclick = () => { if (state.ready) fn(); }; parent.append(b); };
-  button(bar, 'tool dice', '🎲', 'surprise', () => { m.parts = randomMonster(); pop(760); changed(); });
-  for (const { key } of PARTS) button(bar, 'tool part' + (key === partTab ? ' sel' : ''), partSvg(key, Math.max(['top', 'tummy'].includes(key) ? 1 : 0, m.parts[key]), m.parts.body), key, () => { partTab = key; pop(600); drawBuilder(); });
+  button(bar, 'tool dice', '🎲', 'surprise', () => { m.parts = maker.random(); pop(760); changed(); });
+  for (const { key } of maker.parts) button(bar, 'tool part' + (key === partTab[kind] ? ' sel' : ''), maker.button(key, Math.max(maker.none.includes(key) ? 1 : 0, m.parts[key]), m), key, () => { partTab[kind] = key; pop(600); drawBuilder(); });
   button(bar, 'tool go', '🎨', 'color it', async () => {
     const me = opening, key = saveKey(m.id);
     m.building = false; pop(880);
     await saving.get(key); await db.del('thumbs', key);      // the small picture of how it looked before
-    await keepMonster(m);
-    if (me === opening) openPicture(monsterPic(m));
+    await keepMade(m);
+    if (me === opening) openPicture(madePic(m));
   });
+  const tab = partTab[kind];
   choices.innerHTML = ''; choices.className = 'bar colors choices';
-  for (let i = 0; i < PARTS.find(q => q.key === partTab).n; i++) button(choices, 'thing' + (i === m.parts[partTab] ? ' sel' : ''), partSvg(partTab, i, m.parts.body), `${partTab} ${i + 1}`, () => { m.parts[partTab] = i; pop(500 + i * 60); changed(); });
-  function changed() { keepMonster(m); drawBuilder(); showMonster(true); }
+  for (let i = 0; i < maker.parts.find(q => q.key === tab).n; i++) button(choices, 'thing' + (i === m.parts[tab] ? ' sel' : ''), maker.button(tab, i, m), `${tab} ${i + 1}`, () => { m.parts[tab] = i; pop(500 + i * 60); changed(); });
+  function changed() { keepMade(m); drawBuilder(); showMade(true); }
   layoutBoard();
 }
-// while choosing, the monster is shown as a plain drawing on top of the empty page
-function showMonster(jump) {
+// while choosing, it is shown as a plain drawing on top of the empty page
+function showMade(jump) {
   lctx.clearRect(0, 0, SIZE, SIZE);
-  $('#puzzle').innerHTML = `<div class="monster${jump ? ' jump' : ''}">${monsterSvg(state.pic.monster.parts)}</div>`;
+  const m = state.pic.made;
+  $('#puzzle').innerHTML = `<div class="made${jump ? ' jump' : ''}">${makerOf(m).svg(m.parts)}</div>`;
 }
-async function removeMonster() {
-  const m = state.pic.monster, key = saveKey(m.id), me = opening; m.gone = true;
+async function removeMade() {
+  const m = state.pic.made, key = saveKey(m.id), me = opening; m.gone = true;
   clearTimeout(state.saveTimer); state.saveTimer = 0;
-  if (await changeMonsters(list => list.filter(q => q.id !== m.id))) {
+  if (await changeList(makerOf(m).list, list => list.filter(q => q.id !== m.id))) {
     await saving.get(key);
     await db.del('paint', key); await db.del('paint', `${key}:stickers`); await db.del('thumbs', key);
   }
@@ -1394,13 +1409,20 @@ function startDance() {
   if (finishFill) finishFill();
   if (stroke.active) endStroke();
   flushSave();
-  const whole = composite(), edge = edgeRegions(), L = state.labels;
   let music = null; try { music = sound(); } catch (e) {}
-  $('#board').classList.add('dancing'); $('#danceBtn').classList.add('sel');
+  const dancing = on => { $('#board').classList.toggle('dancing', on); $('#danceBtn').classList.toggle('sel', on); };
+  const onEnd = () => { stopDance = null; dancing(false); if (mode === 'mirror' && !game.kind) drawMirrorGuide(); };
+  const made = state.pic.made;
+  if (made && made.type === 'robot') {      // moves its arms, head and antenna on their own
+    $('#danceBtn').classList.add('sel');
+    stopDance = robotDance({ ctx: fctx, size: SIZE, paint, parts: made.parts, stickers: JSON.parse(stickerText()), audio: music, onEnd, onStart: () => dancing(true) });
+    return;
+  }
+  const whole = composite(), edge = edgeRegions(), L = state.labels;
+  dancing(true);
   stopDance = dance({
     ctx: fctx, size: SIZE, picture: whole, audio: music,
-    isBack: (x, y) => edge.has(L[((y * SIZE) | 0) * SIZE + ((x * SIZE) | 0)]),
-    onEnd: () => { stopDance = null; $('#board').classList.remove('dancing'); $('#danceBtn').classList.remove('sel'); if (mode === 'mirror' && !game.kind) drawMirrorGuide(); },
+    isBack: (x, y) => edge.has(L[((y * SIZE) | 0) * SIZE + ((x * SIZE) | 0)]), onEnd,
   });
   whole.width = 0;
 }
@@ -1518,4 +1540,4 @@ window.addEventListener('resize', () => { if (game.kind === 'number') requestAni
 buildToolbar();
 renderHome();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.search.includes('offline'))) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__colorfun = { finishFill: () => finishFill && finishFill(), state, game, level, fillAt, openPicture, openMonster, composite, colorIn, edgeRegions, flushSave, saving, PACKS, EXTRAS, setMode: m => { mode = m; renderHome(); } }; // for the checks in tools/
+window.__colorfun = { finishFill: () => finishFill && finishFill(), state, game, level, fillAt, openPicture, openMade, composite, colorIn, edgeRegions, flushSave, saving, PACKS, EXTRAS, setMode: m => { mode = m; renderHome(); } }; // for the checks in tools/
